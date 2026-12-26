@@ -11,15 +11,17 @@ La revisión parte de `272e9c6`. Complementa la [verificación anterior](VERIFIC
 - Se distinguen pesos y dólares al pagar tarjetas, gestionar préstamos, consultar presupuestos, comparar estrategias de deuda y exportar. Cambiar la moneda de un pago de tarjeta limpia el importe. La tasa en dólares se registra por separado.
 - Se revisaron el menú de vencimientos, el acceso desde pantallas pequeñas, la cancelación de borrados y la recuperación ante errores de PayPal. La guía HTML y su PDF usan capturas de cuentas ficticias.
 
+La web instalada vuelve a buscar versiones al recuperar la conexión, al volver a una pestaña activa y de forma periódica mientras está visible. Tras una actualización aparece un aviso. Guarda los datos pendientes antes de elegir «Recargar», o pulsa «Más tarde» para continuar. Si tenías abierta una versión anterior a este aviso, guarda tu trabajo y vuelve a abrir la aplicación cuando tengas conexión.
+
 ## Medidas reproducibles
 
 Se compararon dos compilaciones de producción. La tabla suma bytes de archivos sin comprimir. El JavaScript inicial incluye los módulos referenciados directamente por el HTML, incluidos los enlaces de precarga. El inventario de la PWA suma los recursos del manifiesto de precaché. No mide el tiempo que percibe un usuario.
 
 | Medida | Anterior | Actual |
 | --- | ---: | ---: |
-| JavaScript inicial | 864.942 B | 448.848 B |
-| Precaché de la PWA | 3.019.172 B | 1.717.342 B |
-| Fuente de símbolos | 5.397.756 B | 37.332 B |
+| JavaScript inicial | 864.942 B | 450.615 B |
+| Precaché de la PWA | 3.019.172 B | 1.719.190 B |
+| Fuente de símbolos | 5.397.756 B | 37.320 B |
 
 Se midió una proyección de 30.000 filas en memoria. En el emulador local se crearon 2.000 perfiles sintéticos, se registró un movimiento por perfil y se repitió cada solicitud para comprobar que no había duplicados. La tanda final de 2.000 lecturas simultáneas del resumen alcanzó un percentil 95 de 253 ms. El resultado corresponde al emulador en una máquina, sin la latencia ni las cuotas de producción.
 
@@ -50,7 +52,7 @@ npm run test:emulators
 firebase emulators:exec --config firebase.test.json --only firestore --project demo-freenanzas "npm --prefix functions run benchmark:overview -- 2000"
 ```
 
-- Pasaron 91 pruebas de interfaz y lógica, 12 de contabilidad y presupuestos, 6 de la guía y 114 del conjunto de servidor, reglas y MCP. Se verificaron además tres escenarios en Chromium con Auth y Firestore emulados.
+- Pasaron 96 pruebas de interfaz y lógica, 12 de contabilidad y presupuestos, 6 de la guía y 114 del conjunto de servidor, reglas y MCP. Se verificaron además tres escenarios en Chromium con Auth y Firestore emulados.
 - El primer escenario recorre OAuth con PKCE, renovación del acceso, aprobación desde otra pestaña, actualización del saldo, simulación y revocación. También se revisó una compra de USD 10 con una comisión de USD 0,30. La pantalla indica qué fila falta y espera a que el usuario la marque. Tras la aprobación y la confirmación del asistente, ambas filas apuntan a un solo registro de USD 10,30. El segundo escenario comprueba pagos y anulaciones. El tercero comprueba una cuenta vencida, el fallo del proveedor, el reintento y la salida. Los proveedores externos se aíslan durante estas pruebas.
 - Las 22 herramientas MCP se probaron mediante HTTP en el entorno de demostración. En producción se verificaron 11 consultas de lectura. Otras aplicaciones cliente pueden requerir consentimiento y permisos propios. El usuario puede gestionar sus permisos en [Conexiones MCP](https://freenanzas-app.web.app/mcp/connect).
 - En pruebas adicionales se comprobaron las vistas a 320, 390, 912 y 1.440 píxeles, y se compararon cantidades, referencias de fila y totales de PDF y Excel con 5, 45 y 46 movimientos.
