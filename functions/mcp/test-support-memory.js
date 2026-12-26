@@ -34,7 +34,7 @@ export function memoryFirestore(seed = {}) {
       async update(value) { if (!records.has(path)) throw new Error('Missing document'); records.set(path, { ...records.get(path), ...copy(value) }); },
     };
   }
-  const db = { collection,
+  const db = { collection, doc: document,
     runTransaction(fn) {
       const work = queue.then(async () => {
         const staged = new Map([...records].map(([path, value]) => [path, copy(value)])); let wrote = false;

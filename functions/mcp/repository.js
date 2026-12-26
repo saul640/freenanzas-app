@@ -1,3 +1,4 @@
+import { syncOverview } from '../ledgerOverview.js';
 import { FieldValue, FieldPath } from 'firebase-admin/firestore';
 import { hash } from './oauth.js';
 import { redactSensitiveText } from './accounting-domain.js';
@@ -65,8 +66,10 @@ export function financeRepository(db) {
           if (existing.userId !== uid || existing.mcpFingerprint !== fingerprint) throw new Error('Idempotency conflict');
           return { id: ref.id, created: false };
         }
-        tx.create(ref, { ...data, userId: uid, monthKey: data.date.slice(0, 7), metodoPago: 'efectivo',
-          source: 'mcp', mcpFingerprint: fingerprint, timestamp: FieldValue.serverTimestamp() });
+        const row = { ...data, userId: uid, monthKey: data.date.slice(0, 7), metodoPago: 'efectivo',
+          source: 'mcp', mcpFingerprint: fingerprint, timestamp: FieldValue.serverTimestamp() };
+        await syncOverview(db, tx, uid, [{ after: row }]);
+        tx.create(ref, row);
         return { id: ref.id, created: true };
       });
     },

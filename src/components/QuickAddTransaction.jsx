@@ -3,7 +3,8 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import { httpsCallable } from 'firebase/functions';
 import { ref, uploadBytes } from 'firebase/storage';
 import { useAuth } from '../hooks/useAuth';
-import { functions, storage } from '../firebase';
+import { functions } from '../firebase';
+import { storage } from '../firebaseStorage';
 import { formatDopFromMinorUnits, parseDopToMinorUnits } from '../utils/money';
 
 const EXPENSE_CATEGORIES = ['Comida', 'Transporte', 'Renta', 'Salud', 'Ocio', 'Ahorro'];

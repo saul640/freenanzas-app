@@ -2,12 +2,14 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
+import { JSDOM } from 'jsdom';
 
 const root = process.cwd();
 const source = readFileSync(path.join(root, 'manual_usuario_app.html'), 'utf8');
 const collect = (regex) => [...source.matchAll(regex)].map((match) => match[1]);
-const ids = collect(/\bid=["']([^"']+)["']/g);
-const fragments = collect(/\bhref=["']#([^"']+)["']/g);
+const { document } = new JSDOM(source).window;
+const ids = [...document.querySelectorAll('[id]')].map(node => node.id);
+const fragments = [...document.querySelectorAll('a[href^="#"]')].map(node => node.hash.slice(1));
 
 test('la guía ofrece Empezar y Consulta rápida al inicio', () => {
   assert.match(source, /id="empezar"/);
@@ -65,4 +67,18 @@ test('el build publica la página, los alias, las imágenes y el PDF vigente', (
   assert.match(readFileSync(path.join(root, 'dist/guia/index.html'), 'utf8'), /id="importar-csv"/);
   assert.match(readFileSync(path.join(root, 'dist/guia/index.html'), 'utf8'), /privacy-visibility-off\.png/);
   assert.ok(readFileSync(path.join(root, 'dist/manual_usuario_app.pdf')).length > 50_000);
+});
+
+test('la ayuda coincide con las monedas, el filtro, las previsiones y los planes publicados', async () => {
+  const { planCents } = await import('../src/lib/planPrices.js');
+  for (const amount of Object.values(planCents)) assert.ok(source.includes('USD '+(amount / 100).toFixed(2)));
+  for (const text of ['DOP y USD sin conversión', 'todos los movimientos filtrados', 'Explicar con IA',
+    'El límite restante se calcula aparte', 'tasa en USD', 'avalancha y bola de nieve', 'Mi perfil y suscripción',
+    'porcentajes o comparaciones sin nombres, notas ni importes', '03-inicio-dashboard.png']) {
+    assert.ok(source.includes(text), text);
+  }
+  assert.doesNotMatch(source, /basados en tus hábitos de la semana|planes Sandbox|cuánto cuesta en RD\$/);
+  assert.equal(readFileSync(path.join(root,'dist/guia/index.html'),'utf8'),source);
+  assert.equal(document.querySelectorAll('img:not([alt])').length, 0);
+  assert.equal(document.querySelectorAll('.quick-card').length, collect(/class="(quick-card)"/g).length);
 });

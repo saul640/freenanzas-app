@@ -99,7 +99,13 @@ export function createMcpApp({ store, verifyIdentity, checkUser, repository, led
       res.set('WWW-Authenticate', `Bearer resource_metadata="${origin}/.well-known/oauth-protected-resource/mcp"`);
       return res.status(401).json({ error: 'invalid_token' });
     }
-    if (!await store.rateLimit(`user_${hash(identity.uid)}`, 60)) return res.set('Retry-After','60').status(429).json({ error: 'rate_limit_exceeded' });
+    if (req.aborted || res.destroyed) return;
+    try {
+      if (!await store.rateLimit(`user_${hash(identity.uid)}`, 60)) return res.set('Retry-After','60').status(429).json({ error: 'rate_limit_exceeded' });
+    } catch {
+      return res.set('Retry-After','5').status(503).json({ error:'temporarily_unavailable' });
+    }
+    if (req.aborted || res.destroyed) return;
     if (req.method !== 'POST') return res.status(405).set('Allow', 'POST').end();
     // Protocol-only diagnostics: never record payloads, raw headers, URL queries or tokens.
     const methods=new Set(['initialize','server/discover','ping','tools/list','tools/call','notifications/initialized','notifications/cancelled','resources/list','resources/templates/list','prompts/list']);

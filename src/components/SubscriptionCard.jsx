@@ -5,6 +5,7 @@ import { collection, getDocs, limit, orderBy, query } from 'firebase/firestore';
 import { db, functions } from '../firebase';
 import { toast } from 'react-hot-toast';
 import CancelSubscriptionModal from './CancelSubscriptionModal';
+import { planBadge, planLabel } from '../lib/planPrices';
 import { TRIAL_DAYS } from '../utils/trial';
 
 /**
@@ -20,10 +21,7 @@ export default function SubscriptionCard({ onOpenPaywall }) {
     const [billingReceipts, setBillingReceipts] = useState([]);
 
     useEffect(() => {
-        if (!currentUser || !db) {
-            setBillingReceipts([]);
-            return;
-        }
+        if (!currentUser || !db) return;
 
         let isMounted = true;
         const loadReceipts = async () => {
@@ -101,13 +99,6 @@ export default function SubscriptionCard({ onOpenPaywall }) {
         }
     };
 
-    // ── Plan pricing ──
-    const getPlanPrice = () => {
-        if (planType === 'annual') return '$47.90 USD / año';
-        if (planType === 'monthly') return '$4.99 USD / mes';
-        return null;
-    };
-
     // ── Determine plan label & status ──
     // CRITICAL: Use `isPro` from useAuth() as single source of truth.
     // Never check `userData?.isPro === true` independently — that breaks
@@ -164,7 +155,7 @@ export default function SubscriptionCard({ onOpenPaywall }) {
         }
         // Free user (trial expired or never had one)
         return {
-            label: 'Plan Gratuito',
+            label: 'Sin acceso PRO activo',
             badge: 'free',
             dateLabel: null,
             date: null,
@@ -175,14 +166,14 @@ export default function SubscriptionCard({ onOpenPaywall }) {
     };
 
     const plan = getPlanInfo();
-    const price = getPlanPrice();
+    const price = planLabel(planType);
 
     // ── Badge styles ──
     const badgeStyles = {
-        pro: 'bg-gradient-to-r from-yellow-400 to-amber-500 text-white',
-        cancelled: 'bg-gradient-to-r from-orange-400 to-red-400 text-white',
-        trial: 'bg-gradient-to-r from-blue-400 to-indigo-500 text-white',
-        free: 'bg-gray-100 dark:bg-slate-700 text-gray-500 dark:text-slate-300',
+        pro: 'bg-amber-100 text-amber-950',
+        cancelled: 'bg-orange-100 text-orange-900',
+        trial: 'bg-blue-100 text-blue-950',
+        free: 'bg-gray-100 dark:bg-slate-700 text-gray-700 dark:text-slate-300',
     };
 
     const badgeIcons = {
@@ -231,7 +222,7 @@ export default function SubscriptionCard({ onOpenPaywall }) {
         <>
             <div className="bg-white dark:bg-slate-800 transition-colors duration-200 rounded-2xl shadow-sm border border-gray-100 dark:border-slate-700 p-4">
                 {/* Header */}
-                <div className="flex items-center justify-between mb-4">
+                <div className="flex flex-wrap gap-2 items-center justify-between mb-4">
                     <div className="flex items-center gap-2">
                         <div className="w-8 h-8 rounded-full bg-amber-50 dark:bg-amber-900/30 text-amber-500 flex items-center justify-center transition-colors duration-200">
                             <span className="material-symbols-rounded text-[20px]">card_membership</span>
@@ -240,20 +231,20 @@ export default function SubscriptionCard({ onOpenPaywall }) {
                     </div>
                     <span className={`flex items-center gap-1 text-[10px] font-bold px-2.5 py-1 rounded-full ${badgeStyles[plan.badge]}`}>
                         <span className="material-symbols-rounded text-[12px]">{badgeIcons[plan.badge]}</span>
-                        {plan.badge === 'pro' ? 'ACTIVO' : plan.badge === 'cancelled' ? 'CANCELADO' : plan.badge === 'trial' ? 'TRIAL' : 'GRATIS'}
+                        {planBadge(plan.badge,userData?.paypalStatus)}
                     </span>
                 </div>
 
                 {/* Plan Name */}
                 <div className="bg-gray-50 dark:bg-slate-700/50 rounded-xl p-3 mb-3 transition-colors duration-200">
-                    <p className="text-xs text-gray-400 dark:text-slate-500 font-medium mb-0.5 transition-colors duration-200">Plan actual</p>
+                    <p className="text-xs text-slate-600 dark:text-slate-300 font-medium mb-0.5 transition-colors duration-200">Plan actual</p>
                     <p className="text-sm font-bold text-gray-800 dark:text-zinc-100 transition-colors duration-200">{plan.label}</p>
                 </div>
 
                 {/* Price Row (PRO only) */}
                 {price && (plan.badge === 'pro' || plan.badge === 'cancelled') && (
                     <div className="bg-gray-50 dark:bg-slate-700/50 rounded-xl p-3 mb-3 transition-colors duration-200">
-                        <p className="text-xs text-gray-400 dark:text-slate-500 font-medium mb-0.5 transition-colors duration-200">Precio</p>
+                        <p className="text-xs text-slate-600 dark:text-slate-300 font-medium mb-0.5 transition-colors duration-200">Precio</p>
                         <p className="text-sm font-bold text-gray-800 dark:text-zinc-100 transition-colors duration-200">
                             <span className="material-symbols-rounded text-[14px] mr-1 align-middle">payments</span>
                             {price}
@@ -264,7 +255,7 @@ export default function SubscriptionCard({ onOpenPaywall }) {
                 {/* Date Row */}
                 {plan.dateLabel && plan.date && (
                     <div className="bg-gray-50 dark:bg-slate-700/50 rounded-xl p-3 mb-3 transition-colors duration-200">
-                        <p className="text-xs text-gray-400 dark:text-slate-500 font-medium mb-0.5 transition-colors duration-200">{plan.dateLabel}</p>
+                        <p className="text-xs text-slate-600 dark:text-slate-300 font-medium mb-0.5 transition-colors duration-200">{plan.dateLabel}</p>
                         <p className={`text-sm font-bold transition-colors duration-200 ${cancelAtPeriodEnd ? 'text-red-500 dark:text-red-400' : 'text-gray-800 dark:text-zinc-100'}`}>
                             <span className="material-symbols-rounded text-[14px] mr-1 align-middle">
                                 {cancelAtPeriodEnd ? 'event_busy' : 'event'}
@@ -277,7 +268,7 @@ export default function SubscriptionCard({ onOpenPaywall }) {
                 {/* Member Since (PRO only) */}
                 {subscriptionStartDate && (plan.badge === 'pro' || plan.badge === 'cancelled') && (
                     <div className="bg-gray-50 dark:bg-slate-700/50 rounded-xl p-3 mb-3 transition-colors duration-200">
-                        <p className="text-xs text-gray-400 dark:text-slate-500 font-medium mb-0.5 transition-colors duration-200">Miembro desde</p>
+                        <p className="text-xs text-slate-600 dark:text-slate-300 font-medium mb-0.5 transition-colors duration-200">Miembro desde</p>
                         <p className="text-sm font-bold text-gray-800 dark:text-zinc-100 transition-colors duration-200">
                             <span className="material-symbols-rounded text-[14px] mr-1 align-middle">calendar_month</span>
                             {formatDate(subscriptionStartDate)}
@@ -289,7 +280,7 @@ export default function SubscriptionCard({ onOpenPaywall }) {
                 {subscriptionId && (plan.badge === 'pro' || plan.badge === 'cancelled') && (
                     <div className="bg-gray-50 dark:bg-slate-700/50 rounded-xl p-3 mb-3 flex items-center justify-between transition-colors duration-200">
                         <div>
-                            <p className="text-xs text-gray-400 dark:text-slate-500 font-medium mb-0.5 transition-colors duration-200">Método de pago</p>
+                            <p className="text-xs text-slate-600 dark:text-slate-300 font-medium mb-0.5 transition-colors duration-200">Método de pago</p>
                             <p className="text-sm font-bold text-gray-800 dark:text-zinc-100 flex items-center gap-1.5 transition-colors duration-200">
                                 <span className="material-symbols-rounded text-[14px] align-middle text-blue-600 dark:text-blue-400">account_balance_wallet</span>
                                 PayPal

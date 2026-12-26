@@ -1,6 +1,6 @@
 import React from 'react';
 import { saveMovement, movementError } from '../lib/finance';
-import { formatTransactionMoney, getTransactionSign, getOperationLabel, isLedgerTransaction, getOperationType, getAccountingEffect, formatMinorMoney } from '../utils/accounting';
+import { formatTransactionMoney, getTransactionSign, getTransactionStatus, movementStatusSuffix, getOperationLabel, isLedgerTransaction, getOperationType, getAccountingEffect, formatMinorMoney } from '../utils/accounting';
 import { getCategoryIcon, getCategoryColor } from '../utils/format';
 
 /** Reusable row for transaction detail display */
@@ -30,7 +30,7 @@ export default function TransactionDetailModal({ transaction, creditCards, onClo
     const tx = transaction;
     const isExpense = getOperationType(tx) === 'expense';
     const effect = getAccountingEffect(tx);
-    const canEdit = onEdit && !isLedgerTransaction(tx) && !tx.automaticPayment && !tx.importBatchId && ['DOP','USD'].includes(tx.currency);
+    const canEdit = onEdit && !isLedgerTransaction(tx) && !movementStatusSuffix(tx) && !tx.automaticPayment && !tx.importBatchId && ['DOP','USD'].includes(tx.currency);
     const undo = async () => {
         if (!window.confirm('¿Anular este registro de pago y restaurar el saldo en Freenanzas? No se mueve dinero en tu banco.')) return;
         setUndoing(true);
@@ -54,21 +54,10 @@ export default function TransactionDetailModal({ transaction, creditCards, onClo
         paymentMethod = tx.metodoPago;
     }
 
-    // Resolve status
-    const rawStatus = (isLedgerTransaction(tx) ? tx.status : tx.estado || tx.status) || (isExpense ? 'pagado' : 'recibido');
-    const statusMap = {
-        pending: { label: 'Pendiente', color: 'bg-amber-100 text-amber-700' },
-        authorized: { label: 'Autorizado', color: 'bg-blue-100 text-blue-700' },
-        settled: { label: 'Liquidado', color: 'bg-emerald-100 text-emerald-700' },
-        reversed: { label: 'Revertido', color: 'bg-gray-100 text-gray-600' },
-        anulado: { label: 'Anulado', color: 'bg-gray-100 text-gray-600' },
-        voided: { label: 'Anulado', color: 'bg-gray-100 text-gray-600' },
-        pagado: { label: 'Pagado', color: 'bg-emerald-100 text-emerald-700' },
-        pendiente: { label: 'Pendiente', color: 'bg-amber-100 text-amber-700' },
-        parcial: { label: 'Pago Parcial', color: 'bg-blue-100 text-blue-700' },
-        recibido: { label: 'Recibido', color: 'bg-emerald-100 text-emerald-700' },
-    };
-    const statusInfo = statusMap[rawStatus] || { label: rawStatus, color: 'bg-gray-100 text-gray-600' };
+    const status = getTransactionStatus(tx) || (isExpense ? 'Pagado' : 'Recibido');
+    const color = ['Liquidado','Pagado','Recibido','Contabilizado'].includes(status) ? 'bg-emerald-100 text-emerald-800' :
+        ['Pendiente','Pago parcial','Autorizado'].includes(status) ? 'bg-amber-100 text-amber-800' : 'bg-gray-100 text-gray-700';
+    const statusInfo = {label:status, color};
 
     // Format the full date/time
     const fullDate = (() => {

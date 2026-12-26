@@ -6,7 +6,7 @@ import { getCategoryIcon, getCategoryColor } from '../utils/format';
 import { localDateKey } from '../utils/date';
 import BottomNav from './BottomNav';
 import PaywallModal from './PaywallModal';
-import { summarizeTransactions, formatMinorMoney, formatTransactionMoney, getTransactionSign, getAccountingEffect, getOperationLabel } from '../utils/accounting';
+import { summarizeTransactions, formatMinorMoney, formatTransactionMoney, getTransactionSign, movementStatusSuffix, getAccountingEffect, getOperationLabel } from '../utils/accounting';
 
 export default function ExpenseDetail() {
     const navigate = useNavigate();
@@ -44,24 +44,29 @@ export default function ExpenseDetail() {
     const summaryMoney = key => formatMinorMoney(summary[`${key}Minor`], summary.scale, summary.currency);
 
     // ─── Export handlers ───
-    const handleExportPdf = async () => {
-        if (!complete || filtered.length === 0) return;
-        if (!isPro) {
-            setShowPaywall(true);
-            return;
+    const [exportError, setExportError] = useState('');
+    const [exporting, setExporting] = useState({});
+    const [view, setView] = useState(null);
+    const filterKey = [typeFilter, dateFrom, dateTo].join('|');
+    const visibleRows = view?.key === filterKey ? view.rows : 50;
+    const download = async format => {
+        if (!complete || !filtered.length || exporting[format]) return;
+        if (!isPro) { setShowPaywall(true); return; }
+        setExportError('');
+        setExporting(previous => ({...previous, [format]: true}));
+        try {
+            if (format === 'pdf') {
+                const { exportExpensesToPdf } = await import('../utils/exportPdf');
+                await exportExpensesToPdf(filtered);
+            } else {
+                const { exportExpensesToExcel } = await import('../utils/exportExcel');
+                await exportExpensesToExcel(filtered);
+            }
+        } catch {
+            setExportError('No se pudo preparar la descarga. Revisa la conexión y el intervalo de fechas e inténtalo de nuevo.');
+        } finally {
+            setExporting(previous => ({...previous, [format]: false}));
         }
-        const { exportExpensesToPdf } = await import('../utils/exportPdf');
-        await exportExpensesToPdf(filtered);
-    };
-
-    const handleExportExcel = async () => {
-        if (!complete || filtered.length === 0) return;
-        if (!isPro) {
-            setShowPaywall(true);
-            return;
-        }
-        const { exportExpensesToExcel } = await import('../utils/exportExcel');
-        await exportExpensesToExcel(filtered);
     };
 
     const clearFilters = () => {
@@ -100,16 +105,18 @@ export default function ExpenseDetail() {
             <div className="px-6 -mt-4 relative z-20">
                 <div className="bg-white rounded-2xl p-3 shadow-lg border border-gray-100 flex items-center gap-2">
                     <button
-                        onClick={handleExportPdf}
-                        disabled={!complete || filtered.length === 0}
+                        onClick={() => download('pdf')}
+                        aria-busy={Boolean(exporting.pdf)}
+                        disabled={exporting.pdf || !complete || filtered.length === 0}
                         className="flex-1 flex items-center justify-center gap-1.5 py-2.5 rounded-xl bg-red-50 text-red-600 font-semibold text-xs transition-all active:scale-95 disabled:opacity-40 disabled:pointer-events-none"
                     >
                         <span className="material-symbols-rounded text-base">picture_as_pdf</span>
                         PDF
                     </button>
                     <button
-                        onClick={handleExportExcel}
-                        disabled={!complete || filtered.length === 0}
+                        onClick={() => download('excel')}
+                        aria-busy={Boolean(exporting.excel)}
+                        disabled={exporting.excel || !complete || filtered.length === 0}
                         className="flex-1 flex items-center justify-center gap-1.5 py-2.5 rounded-xl bg-green-50 text-green-700 font-semibold text-xs transition-all active:scale-95 disabled:opacity-40 disabled:pointer-events-none"
                     >
                         <span className="material-symbols-rounded text-base">table_chart</span>
@@ -128,6 +135,7 @@ export default function ExpenseDetail() {
                 </div>
             </div>
 
+            {exportError && <p className="mx-6 mt-3 text-sm text-red-800" role="alert">{exportError}</p>}
             {/* Filters Panel */}
             {showFilters && (
                 <div className="px-6 mt-3 animate-in fade-in slide-in-from-top-2 duration-300">
@@ -248,7 +256,7 @@ export default function ExpenseDetail() {
                     </div>
                 ) : (
                     <div className="space-y-2">
-                        {filtered.map((tx) => (
+                        {filtered.slice(0, visibleRows).map((tx) => (
                             <div key={tx.id} className="flex items-center justify-between bg-white rounded-2xl p-4 shadow-sm border border-gray-50 transition-all duration-200 hover:shadow-md">
                                 <div className="flex items-center gap-3 flex-1 min-w-0">
                                     <div className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${getCategoryColor(tx.category)}`}>
@@ -256,8 +264,8 @@ export default function ExpenseDetail() {
                                     </div>
                                     <div className="min-w-0 flex-1">
                                         <p className="font-semibold text-sm truncate">{tx.note || tx.category || 'Sin categoría'}</p>
-                                        <p className="text-[11px] text-gray-400 mt-0.5 flex items-center gap-1.5">
-                                            <span>{formatTxDate(tx)} · {getOperationLabel(tx)}{tx.schemaVersion === 2 ? ` · ${tx.status}` : ''}</span>
+                                        <p className="text-[11px] text-slate-600 mt-0.5 flex items-center gap-1.5">
+                                            <span>{formatTxDate(tx)} · {getOperationLabel(tx)}{movementStatusSuffix(tx)}</span>
                                             {tx.merchant && (
                                                 <>
                                                     <span className="w-1 h-1 rounded-full bg-gray-300"></span>
@@ -272,6 +280,10 @@ export default function ExpenseDetail() {
                                 </span>
                             </div>
                         ))}
+                        {visibleRows < filtered.length && <button type="button" className="w-full min-h-12 font-semibold text-emerald-900 bg-emerald-50 rounded-xl"
+                            onClick={() => setView({key: filterKey, rows: visibleRows + 50})}>
+                            Ver más movimientos ({visibleRows} de {filtered.length})
+                        </button>}
                     </div>
                 )}
             </div>

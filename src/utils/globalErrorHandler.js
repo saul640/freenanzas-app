@@ -1,4 +1,6 @@
-import { logErrorToAdmin } from './errorReporting';
+// Error reporting must neither delay sign-in nor trigger another unhandled error.
+const logErrorToAdmin = details => import('./errorReporting')
+    .then(module => module.logErrorToAdmin(details)).catch(() => {});
 
 let initialized = false;
 

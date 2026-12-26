@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../hooks/useAuth';
 import { collection, doc, setDoc, onSnapshot, query, serverTimestamp, where } from 'firebase/firestore';
 import { db } from '../firebase';
@@ -12,12 +12,12 @@ import {
 } from '../utils/monthlyBudget';
 import BottomNav from './BottomNav';
 import PaywallModal from './PaywallModal';
+import { forecastSpending, budgetAlert } from '../utils/spendingForecast';
 import { isLegacyUnposted } from '../utils/accounting';
-import { cardCommitments, shiftMonth, installment, cents } from '../../functions/calendar';
+import { cardCommitments, shiftMonth, installment, cents, dayKey } from '../../functions/calendar';
 import { sumTransactionAmounts, getTransactionAmountMinor } from '../utils/transactionTotals';
 
 const DEFAULT_CATEGORIES = ['Comida', 'Transporte', 'Servicios', 'Renta', 'Ocio', 'Salud', 'Educación', 'Otros'];
-const CURRENT_MONTH_KEY = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; };
 const SAVINGS_CATEGORIES = new Set(['ahorro', 'ahorro e inversión']);
 const isSavingsTransaction = (transaction) => SAVINGS_CATEGORIES.has((transaction.category || '').toLowerCase());
 
@@ -30,16 +30,25 @@ function getBarColor(pct) {
 const getCardBalanceDOP = (card) => card.balanceDOP ?? card.balanceALaFecha ?? card.balance ?? 0;
 
 export default function MonthlyBudget() {
+    const {currentUser} = useAuth();
+    const [params, setParams] = useSearchParams();
+    const currency=params.get('currency') === 'USD' ? 'USD' : 'DOP';
+    const [today,setToday]=useState(() => dayKey());
+    const monthKey=today.slice(0,7);
+    useEffect(()=>{
+        const timer=setInterval(()=>setToday(dayKey()),60000);
+        return ()=>clearInterval(timer);
+    },[]);
+    return <BudgetMonth key={[currentUser?.uid,monthKey,currency].join('|')} currency={currency} today={today}
+        monthKey={monthKey} setCurrency={value => setParams({currency:value},{replace:true})}/>;
+}
+
+function BudgetMonth({currency, setCurrency, today, monthKey}) {
     const navigate = useNavigate();
     const { currentUser, isProUser: isPro } = useAuth();
     const [showPaywall, setShowPaywall] = useState(false);
-    const [currency,setCurrency] = useState('DOP');
-    const [monthKey,setMonthKey]=useState(CURRENT_MONTH_KEY);
-    useEffect(()=>{
-        const timer=setInterval(()=>setMonthKey(CURRENT_MONTH_KEY()),60000);
-        return ()=>clearInterval(timer);
-    },[]);
     const budgetId=currency==='USD' ? monthKey+'_USD' : monthKey;
+    const [budgetReady, setBudgetReady] = useState(false);
 
     const [globalLimit, setGlobalLimit] = useState(0);
     const [categoryLimits, setCategoryLimits] = useState({});
@@ -64,7 +73,8 @@ export default function MonthlyBudget() {
     useEffect(() => {
         if (!currentUser || !db) return;
         const budgetRef = doc(db, 'users', currentUser.uid, 'budgets', budgetId);
-        const unsub = onSnapshot(budgetRef, snap => {
+        const unsub = onSnapshot(budgetRef, {includeMetadataChanges:true}, snap => {
+            setBudgetReady(!snap.metadata.fromCache && !snap.metadata.hasPendingWrites);
             if (snap.exists()) {
                 const data = snap.data();
                 setGlobalLimit(data.globalLimit || 0);
@@ -73,6 +83,9 @@ export default function MonthlyBudget() {
                 setGlobalLimit(0);
                 setCategoryLimits({});
             }
+        }, () => {
+            setBudgetReady(false);
+            setBudgetNotice({ type:'error', text:'No pudimos verificar el límite del mes. Revisa la conexión.' });
         });
         return unsub;
     }, [currentUser, budgetId]);
@@ -91,6 +104,12 @@ export default function MonthlyBudget() {
         });
     }, [currentUser, monthKey]);
 
+    const spendingWarning = useMemo(() => {
+        if (!verified || !budgetReady || !globalLimit) return '';
+        try { return budgetAlert(forecastSpending(allTx,{currency, today, limit:globalLimit})); }
+        catch { return 'No se pudo calcular una alerta en centavos. Revisa el historial.'; }
+    }, [verified, budgetReady, globalLimit, allTx, currency, today]);
+
     const spendingTransactions = useMemo(() => transactions.filter(tx => !isSavingsTransaction(tx)), [transactions]);
     const totalSpent = useMemo(() => sumTransactionAmounts(spendingTransactions), [spendingTransactions]);
     const unclassifiedExpenseCount = useMemo(() => spendingTransactions.filter((tx) => !tx.category || tx.category === 'Sin clasificar').length, [spendingTransactions]);
@@ -100,7 +119,7 @@ export default function MonthlyBudget() {
     useEffect(() => {
         if (!currentUser || !db) return;
         return onSnapshot(collection(db, 'users', currentUser.uid, 'creditCards'), snap => {
-            setCreditCards(snap.docs.map(d => ({ id: d.id, ...d.data() })));
+            setCreditCards(snap.docs.map(d => ({ ...d.data(), id: d.id })));
         });
     }, [currentUser]);
 
@@ -111,7 +130,7 @@ export default function MonthlyBudget() {
     useEffect(() => {
         if (!currentUser || !db) return;
         return onSnapshot(collection(db, 'users', currentUser.uid, 'recurring'), snap => {
-            setRecurring(snap.docs.map(d => ({ id: d.id, ...d.data() })));
+            setRecurring(snap.docs.map(d => ({ ...d.data(), id: d.id })));
         });
     }, [currentUser]);
 
@@ -177,7 +196,7 @@ export default function MonthlyBudget() {
     };
 
     const handleResetBudget = async () => {
-        if (!currentUser || !db || !resetAcknowledged) return;
+        if (!currentUser || !db || !budgetReady || !resetAcknowledged) return;
         setResetting(true);
         try {
             await setDoc(doc(db, 'users', currentUser.uid, 'budgets', budgetId), {
@@ -303,7 +322,7 @@ export default function MonthlyBudget() {
                     <span className="material-symbols-rounded text-2xl text-gray-800">arrow_back_ios_new</span>
                 </button>
                 <h1 className="text-xl font-bold text-gray-900">Presupuesto Mensual</h1>
-                <button aria-label={editing ? 'Guardar presupuesto' : 'Editar presupuesto'} disabled={saving} onClick={editing ? handleSave : startEditing} className="w-10 h-10 flex items-center justify-center rounded-xl bg-primary/10 hover:bg-primary/20 active:scale-95 transition-all">
+                <button aria-label={editing ? 'Guardar presupuesto' : 'Editar presupuesto'} disabled={saving || !budgetReady} onClick={editing ? handleSave : startEditing} className="w-10 h-10 flex items-center justify-center rounded-xl bg-primary/10 hover:bg-primary/20 active:scale-95 transition-all">
                     <span className="material-symbols-rounded text-2xl text-primary">{saving ? 'hourglass_top' : editing ? 'check' : 'edit'}</span>
                 </button>
             </header>
@@ -337,6 +356,9 @@ export default function MonthlyBudget() {
                 </div>
 
                 <p className="text-xs text-slate-600">El restante compara el límite con el consumo registrado. Para descontar pagos futuros y reservas, abre <button className="font-semibold text-emerald-800 underline" onClick={()=>navigate('/plan?currency='+currency)}>Mi plan financiero</button>.</p>
+                {spendingWarning && !editing && <p role="status" className="rounded-2xl bg-amber-50 p-4 text-sm text-amber-950">
+                    {spendingWarning}{' '}<button className="min-h-10 font-bold underline" onClick={()=>navigate('/advisor?currency='+currency)}>Ver proyección</button>
+                </p>}
                 {budgetNotice && (
                     <div
                         role="status"
@@ -599,7 +621,7 @@ export default function MonthlyBudget() {
                             </button>
                             <button
                                 type="button"
-                                disabled={!resetAcknowledged || resetting}
+                                disabled={!budgetReady || !resetAcknowledged || resetting}
                                 onClick={handleResetBudget}
                                 className="flex-1 min-h-12 rounded-2xl bg-red-600 text-white font-bold disabled:opacity-40 flex items-center justify-center gap-2"
                             >

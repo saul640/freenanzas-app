@@ -1,3 +1,4 @@
+import { syncOverview } from './ledgerOverview.js';
 import { createHash } from 'node:crypto';
 
 export const QUICK_UNCLASSIFIED_CATEGORY = 'Sin clasificar';
@@ -88,7 +89,7 @@ export const persistQuickTransaction = async ({ database, movement, uid, serverT
       return { transactionId: movement.requestId, duplicate: true };
     }
 
-    transaction.create(movementRef, {
+    const data = {
       userId: uid,
       type: movement.type,
       amount: movement.amount,
@@ -104,7 +105,9 @@ export const persistQuickTransaction = async ({ database, movement, uid, serverT
       ...(movement.receiptPath ? { receiptPath: movement.receiptPath } : {}),
       quickRequestHash: movement.requestHash,
       timestamp: serverTimestamp(),
-    });
+    };
+    await syncOverview(database, transaction, uid, [{ after: data }]);
+    transaction.create(movementRef, data);
     return { transactionId: movement.requestId, duplicate: false };
   });
 };

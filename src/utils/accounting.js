@@ -1,81 +1,5 @@
-// Money is aggregated as integer minor units. Currency groups never imply FX.
-const INTEGER = /^-?\d+$/;
-const isIntegerString = value => typeof value === 'string' && INTEGER.test(value);
-const LEGACY_UNPOSTED = new Set(['paid_by_installments', 'pendiente', 'pending', 'authorized', 'autorizado', 'autorizada', 'void', 'voided', 'anulado', 'anulada', 'cancelled', 'canceled', 'cancelado', 'cancelada', 'reversed', 'reverted', 'revertido', 'revertida', 'reversado', 'reversada']);
-const CARD_PAYMENTS = new Set(['credit_card']);
-const TYPES = { loan_payment: 'Pago de préstamo', income: 'Ingreso', expense: 'Gasto', transfer: 'Transferencia propia', withdrawal: 'Retiro', card_payment: 'Pago de tarjeta', reversal: 'Reversión', adjustment: 'Ajuste' };
-export const isLedgerTransaction = (tx) => tx?.schemaVersion === 2;
-export const getOperationType = (tx) => isLedgerTransaction(tx) ? tx.operationType || tx.type : CARD_PAYMENTS.has(tx?.paymentSourceType) ? 'card_payment' : tx?.paymentSourceType === 'loan' && Number.isSafeInteger(tx.principalMinor) ? 'loan_payment' : tx?.type;
-export const getOperationLabel = (tx) => TYPES[getOperationType(tx)] || 'Movimiento';
-export const getTransactionCurrency = (tx) => typeof tx?.currency === 'string' && /^[A-Z]{3}$/.test(tx.currency) ? tx.currency : null;
-
-export const getTransactionMoney = (tx) => {
-    const currency = getTransactionCurrency(tx);
-    if (isLedgerTransaction(tx)) {
-        const scale = tx.moneyScale;
-        if (!currency || !Number.isInteger(scale) || scale < 0 || scale > 6 || !isIntegerString(tx.amountMinor)) return null;
-        return { currency, scale, minor: BigInt(tx.amountMinor) };
-    }
-    // Legacy records retain their numeric amount; missing currency stays explicit.
-    if (Number.isSafeInteger(tx?.amountMinor) && tx.amountMinor >= 0) return { currency, scale: 2, minor: BigInt(tx.amountMinor) };
-    const text = String(tx?.amount ?? '');
-    if (!/^-?\d+(\.\d{1,6})?$/.test(text)) return null;
-    const [whole, fraction = ''] = text.replace('-', '').split('.');
-    const scale = Math.max(2, fraction.length);
-    const minor = BigInt(whole + fraction.padEnd(scale, '0')) * (text.startsWith('-') ? -1n : 1n);
-    return { currency, scale, minor };
-};
-
-export const isLegacyUnposted = tx => [tx.estado, tx.status].some(value => typeof value === 'string' && LEGACY_UNPOSTED.has(value.trim().toLowerCase()));
-export const getAccountingEffect = (tx) => {
-    const money = getTransactionMoney(tx);
-    if (!money) return null;
-    const zero = { ...money, incomeMinor: 0n, expenseMinor: 0n };
-    const type = getOperationType(tx);
-    if (!isLedgerTransaction(tx) && isLegacyUnposted(tx)) return zero;
-    if (type === 'loan_payment' && !isLedgerTransaction(tx)) {
-        const interest = Number.isSafeInteger(tx.interestMinor) && tx.interestMinor >= 0 ? BigInt(tx.interestMinor) : 0n;
-        return { ...zero, expenseMinor: interest };
-    }
-    if (isLedgerTransaction(tx)) {
-        if (!['settled', 'reversed'].includes(tx.status)) return zero;
-        if (tx.accountingEffect || type === 'reversal' || type === 'adjustment') {
-            const effect = tx.accountingEffect;
-            if (!effect || !isIntegerString(effect.incomeMinor) || !isIntegerString(effect.expenseMinor)) return zero;
-            return { ...money, incomeMinor: BigInt(effect.incomeMinor), expenseMinor: BigInt(effect.expenseMinor) };
-        }
-    }
-    return { ...money, incomeMinor: type === 'income' ? money.minor : 0n, expenseMinor: type === 'expense' ? money.minor : 0n };
-};
-
-export const summarizeTransactions = (transactions) => {
-    const groups = new Map();
-    for (const tx of transactions) {
-        const effect = getAccountingEffect(tx);
-        if (!effect) continue;
-        const key = effect.currency || 'UNKNOWN';
-        let group = groups.get(key);
-        if (!group) {
-            group = { currency: effect.currency, missingCurrency: !effect.currency, scale: effect.scale, incomeMinor: 0n, expenseMinor: 0n, savingsMinor: 0n };
-            groups.set(key, group);
-        }
-        const scale = Math.max(group.scale, effect.scale);
-        if (scale !== group.scale) {
-            for (const field of ['incomeMinor', 'expenseMinor', 'savingsMinor']) group[field] *= 10n ** BigInt(scale - group.scale);
-            group.scale = scale;
-        }
-        const multiplier = 10n ** BigInt(scale - effect.scale);
-        group.incomeMinor += effect.incomeMinor * multiplier;
-        group.expenseMinor += effect.expenseMinor * multiplier;
-        if (['ahorro', 'ahorro e inversión'].includes((tx.category || '').toLowerCase())) group.savingsMinor += effect.expenseMinor * multiplier;
-    }
-    return [...groups.values()].map(group => ({
-        ...group,
-        incomeMinor: String(group.incomeMinor), expenseMinor: String(group.expenseMinor), savingsMinor: String(group.savingsMinor),
-        spendingExpenseMinor: String(group.expenseMinor - group.savingsMinor),
-        availableMinor: String(group.incomeMinor - group.expenseMinor),
-    }));
-};
+export * from '../../functions/ledgerAmounts.js';
+import { getTransactionMoney, getOperationType, getAccountingEffect, isLedgerTransaction, isLegacyUnposted } from '../../functions/ledgerAmounts.js';
 
 export const formatMinorMoney = (minor, scale, currency) => {
     const value = BigInt(minor);
@@ -87,7 +11,30 @@ export const formatTransactionMoney = (tx) => {
     const money = getTransactionMoney(tx);
     return money ? formatMinorMoney(money.minor, money.scale, money.currency) : 'Monto no válido';
 };
-export const getTransactionSign = (tx) => getOperationType(tx) === 'income' ? '+ ' : getOperationType(tx) === 'expense' ? '- ' : '';
+// An annulled, pending or reversed entry retains its original amount for
+// review. A sign would imply a second change to the posted balance.
+const statusNames = new Map([
+    ['pending','Pendiente'],['pendiente','Pendiente'],['autorizado','Autorizado'],['autorizada','Autorizado'],['authorized','Autorizado'],
+    ['paid_by_installments','Saldado por abonos'],['parcial','Pago parcial'],['settled','Liquidado'],
+    ['pagado','Pagado'],['recibido','Recibido'],['contabilizado','Contabilizado'],
+    ...['void','voided','anulado','anulada','cancelled','canceled','cancelado','cancelada'].map(s=>[s,'Anulado']),
+    ...['reversed','reverted','revertido','revertida','reversado','reversada'].map(s=>[s,'Revertido']),
+]);
+export function getTransactionStatus(tx) {
+    const values = (isLedgerTransaction(tx) ? [tx.status] : [tx.status,tx.estado])
+        .filter(v=>typeof v === 'string' && v.trim()).map(v=>v.trim().toLowerCase());
+    const status = values.find(value=>isLegacyUnposted({status:value})) ?? values[0];
+    return statusNames.get(status) || (status ? 'Por revisar' : '');
+}
+export function movementStatusSuffix(tx) {
+    const status = getTransactionStatus(tx);
+    return status && !['Liquidado','Contabilizado','Pagado','Recibido'].includes(status) ? ' · '+status : '';
+}
+export function getTransactionSign(tx) {
+    if (isLedgerTransaction(tx) ? tx.status !== 'settled' : isLegacyUnposted(tx)) return '';
+    const type = getOperationType(tx);
+    return type === 'income' ? '+ ' : type === 'expense' ? '- ' : '';
+}
 
 // Compatibility view for existing DOP-only charts and recommendations. These
 // copies are never persisted or passed to an edit/payment action.

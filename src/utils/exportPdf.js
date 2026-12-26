@@ -1,6 +1,6 @@
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
-import { summarizeTransactions, formatMinorMoney, formatTransactionMoney, getOperationLabel } from './accounting';
+import { summarizeTransactions, formatMinorMoney, formatTransactionMoney, getTransactionStatus, getOperationLabel } from './accounting';
 
 export const exportExpensesToPdf = (transactions, title = 'Reporte de movimientos') => {
     const doc = new jsPDF();
@@ -18,7 +18,7 @@ export const exportExpensesToPdf = (transactions, title = 'Reporte de movimiento
     autoTable(doc, {
         startY: doc.lastAutoTable.finalY + 8,
         head: [['Fecha', 'Operación', 'Estado', 'Monto original', 'Categoría / Nota']],
-        body: transactions.map(tx => [tx.date || tx.timestamp?.toDate?.().toLocaleDateString('es-DO') || 'Sin fecha', getOperationLabel(tx), tx.status || tx.estado || 'Histórico', formatTransactionMoney(tx), `${tx.category || 'Sin clasificar'} / ${tx.note || ''}`]),
+        body: transactions.map(tx => [tx.date || tx.timestamp?.toDate?.().toLocaleDateString('es-DO') || 'Sin fecha', getOperationLabel(tx), getTransactionStatus(tx) || 'Histórico', formatTransactionMoney(tx), `${tx.category || 'Sin clasificar'} / ${tx.note || ''}`]),
         styles: { fontSize: 8 },
     });
     doc.save(`Reporte_Movimientos_${today.toISOString().slice(0, 10)}.pdf`);

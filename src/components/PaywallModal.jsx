@@ -7,6 +7,7 @@ import { toast } from 'react-hot-toast';
 import { SUPPORT_EMAIL } from '../data/legalPolicies';
 import { functions, db } from '../firebase';
 import { doc, getDocFromServer } from 'firebase/firestore';
+import { annualSavingPercent, planCents, priceText } from '../lib/planPrices';
 import { billingChoice, startBilling } from '../lib/paypalFlow';
 
 const getEnv = (...names) => {
@@ -35,16 +36,32 @@ function PaywallModalContent({ onClose }) {
     const currentPlanId = billingCycle === "annual" ? planIdAnnual : planIdMonthly;
     const hasValidPlans = !isPlaceholder(planIdMonthly) && !isPlaceholder(planIdAnnual);
 
-    // ─── Animation States ───
-    const [isVisible, setIsVisible] = useState(false);
+    const closeButton = React.useRef(null);
     useEffect(() => {
-        setIsVisible(true);
+        const previous = document.activeElement;
+        closeButton.current?.focus();
+        return () => previous?.focus();
     }, []);
-
-    const handleClose = () => {
-        setIsVisible(false);
-        setTimeout(onClose, 300);
-    };
+    const handleClose = onClose;
+    const dialog = React.useRef(null);
+    useEffect(() => {
+        const keydown = event => {
+            if (event.key === 'Escape' && !loading) {
+                event.preventDefault();
+                onClose();
+            }
+            if (event.key !== 'Tab' || !dialog.current) return;
+            const items = [...dialog.current.querySelectorAll('a[href],button:not(:disabled),iframe,[tabindex="0"]')].filter(el=>el.getClientRects().length);
+            if (!items.length) return;
+            const first=items[0], last=items.at(-1);
+            if (!dialog.current.contains(document.activeElement) || (event.shiftKey ? document.activeElement===first : document.activeElement===last)) {
+                event.preventDefault();
+                (event.shiftKey ? last : first).focus();
+            }
+        };
+        document.addEventListener('keydown',keydown);
+        return () => document.removeEventListener('keydown',keydown);
+    }, [loading,onClose]);
 
     // ─── Auth + SDK readiness guard ───
     const isReady = !!currentUser && canProceed && !userDataLoading && hasValidPlans && !isPending && !isRejected;
@@ -93,6 +110,7 @@ function PaywallModalContent({ onClose }) {
 
     // ─── Reset PayPal state without page reload ───
     const resetPaymentState = () => {
+        closeButton.current?.focus({preventScroll:true});
         setErrorMsg("");
         setLoading(false);
         dispatch({
@@ -108,7 +126,8 @@ function PaywallModalContent({ onClose }) {
     };
 
     return (
-        <div className={`fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-[70] overflow-y-auto transition-opacity duration-300 ${isVisible ? 'opacity-100' : 'opacity-0'}`}>
+        <div ref={dialog} role="dialog" aria-modal="true" aria-label="Suscripción a Freenanzas Pro"
+            className="fixed inset-0 z-[70] flex items-center justify-center overflow-y-auto bg-black/50 p-4">
             {/* ── Full-screen loading overlay during payment processing ── */}
             {loading && (
                 <div className="fixed inset-0 bg-black/60 z-[80] flex flex-col items-center justify-center gap-4">
@@ -118,11 +137,11 @@ function PaywallModalContent({ onClose }) {
                 </div>
             )}
 
-            <div className={`bg-white dark:bg-gray-800 rounded-3xl shadow-2xl p-6 sm:p-8 w-full max-w-md relative my-auto max-h-[90vh] overflow-y-auto transition-all duration-300 transform ${isVisible ? 'scale-100 opacity-100' : 'scale-95 opacity-0'}`}>
-                <button
+            <div className="relative my-auto max-h-[90vh] w-full max-w-md overflow-y-auto rounded-3xl bg-white p-6 shadow-2xl sm:p-8 dark:bg-gray-800">
+                <button ref={closeButton} aria-label="Cerrar planes"
                     onClick={handleClose}
                     disabled={loading}
-                    className="absolute top-4 right-4 text-gray-400 hover:text-gray-600 dark:hover:text-gray-200 transition-colors disabled:opacity-30"
+                    className="absolute top-2 right-2 grid size-11 place-items-center text-gray-600 hover:text-gray-800 dark:hover:text-gray-200 transition-colors disabled:opacity-30"
                 >
                     <FaTimes size={20} />
                 </button>
@@ -171,22 +190,22 @@ function PaywallModalContent({ onClose }) {
                     <div className="w-full mb-6">
                         <div className="flex justify-center bg-gray-100 dark:bg-gray-700/50 p-1 rounded-xl w-full mb-4">
                             <button
-                                onClick={() => setBillingCycle("monthly")}
-                                className={`flex-1 py-2 text-sm font-bold rounded-lg transition-all ${billingCycle === "monthly"
+                                aria-pressed={billingCycle === "monthly"} onClick={() => setBillingCycle("monthly")}
+                                className={`flex-1 min-h-11 py-2 text-sm font-bold rounded-lg transition-all ${billingCycle === "monthly"
                                     ? "bg-white dark:bg-gray-600 shadow text-gray-800 dark:text-slate-300"
-                                    : "text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200"
+                                    : "text-slate-600 dark:text-slate-300 hover:text-gray-700 dark:hover:text-gray-200"
                                     }`}
                             >
                                 Mensual
                             </button>
                             <button
-                                onClick={() => setBillingCycle("annual")}
-                                className={`flex-1 py-2 text-sm font-bold rounded-lg transition-all ${billingCycle === "annual"
-                                    ? "bg-gradient-to-r from-yellow-400 to-yellow-500 shadow text-white"
-                                    : "text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200"
+                                aria-pressed={billingCycle === "annual"} onClick={() => setBillingCycle("annual")}
+                                className={`flex-1 min-h-11 py-2 text-sm font-bold rounded-lg transition-all ${billingCycle === "annual"
+                                    ? "bg-amber-300 shadow text-slate-950"
+                                    : "text-slate-600 dark:text-slate-300 hover:text-gray-700 dark:hover:text-gray-200"
                                     }`}
                             >
-                                Anual (-20%)
+                                Anual (-{annualSavingPercent}%)
                             </button>
                         </div>
 
@@ -194,18 +213,18 @@ function PaywallModalContent({ onClose }) {
                         <div className="text-center py-2">
                             {billingCycle === "monthly" ? (
                                 <div>
-                                    <span className="text-4xl font-extrabold text-gray-900 dark:text-slate-300">$4.99</span>
+                                    <span className="text-4xl font-extrabold text-gray-900 dark:text-slate-300">{priceText(planCents.monthly)}</span>
                                     <span className="text-gray-500 dark:text-gray-400 font-medium ml-1">USD / mes</span>
                                 </div>
                             ) : (
                                 <div>
                                     <div className="flex items-center justify-center space-x-2 mb-1">
-                                        <span className="text-lg line-through text-gray-400 font-medium">$59.88 USD</span>
+                                        <span className="text-lg line-through text-slate-600 dark:text-slate-300 font-medium">{priceText(12 * planCents.monthly)} USD</span>
                                         <span className="bg-green-100 text-green-700 text-xs font-bold px-2 py-0.5 rounded-full dark:bg-green-900/30 dark:text-green-400">
-                                            ¡Ahorra un 20%!
+                                            Ahorra un {annualSavingPercent}%
                                         </span>
                                     </div>
-                                    <span className="text-4xl font-extrabold text-gray-900 dark:text-slate-300">$47.90</span>
+                                    <span className="text-4xl font-extrabold text-gray-900 dark:text-slate-300">{priceText(planCents.annual)}</span>
                                     <span className="text-gray-500 dark:text-gray-400 font-medium ml-1">USD / año</span>
                                 </div>
                             )}
@@ -227,7 +246,7 @@ function PaywallModalContent({ onClose }) {
                         {isRejected && (
                             <div className="flex flex-col items-center gap-3 py-6 bg-red-50 dark:bg-red-900/30 rounded-xl p-4">
                                 <p className="text-red-500 text-sm text-center font-medium">
-                                    No pudimos conectar con el sistema base de PayPal en este momento.
+                                    No pudimos conectar con PayPal.
                                 </p>
                                 <p className="text-center text-xs text-gray-700 dark:text-gray-200">
                                     Reintenta desde esta cuenta para que PayPal pueda vincular tu suscripción. Si ya aprobaste un pago, comprueba su estado antes de repetirlo.
@@ -274,11 +293,11 @@ function PaywallModalContent({ onClose }) {
                         )}
                     </div>
 
-                    <p className="text-xs text-gray-400 mt-4 pb-2">
+                    <p className="text-xs text-gray-600 dark:text-gray-300 mt-4 pb-2">
                         Cancela en cualquier momento. Cobro seguro mediante PayPal.
                     </p>
 
-                    <div className="text-[11px] leading-5 text-gray-400 dark:text-gray-500 px-1">
+                    <div className="text-xs leading-5 text-gray-600 dark:text-gray-300 px-1">
                         La IA ofrece orientación educativa, no asesoría financiera profesional. Al suscribirte aceptas los{' '}
                         <a href="/terms" target="_blank" rel="noopener noreferrer" className="font-semibold underline">Términos</a>, la{' '}
                         <a href="/privacy" target="_blank" rel="noopener noreferrer" className="font-semibold underline">Privacidad</a> y la{' '}

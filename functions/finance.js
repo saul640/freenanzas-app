@@ -1,3 +1,4 @@
+import { syncOverview } from './ledgerOverview.js';
 import { FieldValue } from 'firebase-admin/firestore';
 import { HttpsError } from 'firebase-functions/v2/https';
 import { z } from 'zod';
@@ -60,7 +61,16 @@ export async function applyFinanceCommand(db, uid, input) {
       'Este registro requiere conciliación en su origen.');
     } else check(!before);
     const writes = [];
-    const change = (target, fields) => writes.push(() => t.update(target, fields));
+    let after;
+    const changes = [];
+    const change = (target, fields) => {
+      if (target === ref) after = { ...before, ...fields };
+      writes.push(() => t.update(target, fields));
+    };
+    const createMovement = fields => {
+      after = fields;
+      writes.push(() => t.create(ref, fields));
+    };
     const load = async (collection, key) => {
       check(id.safeParse(key).success);
       const target = user.collection(collection).doc(key);
@@ -79,10 +89,10 @@ export async function applyFinanceCommand(db, uid, input) {
     const base = { userId: uid, date: c.date, monthKey: month, updatedAt: now() };
     const payment = (source, sourceId, amountMinor, category, note, extra = {}) => {
       check(money.safeParse(amountMinor).success, 'El importe del pago no es válido.');
-      writes.push(() => t.create(ref, { ...base, type: 'expense', currency: 'DOP', amountMinor,
+      createMovement({ ...base, type: 'expense', currency: 'DOP', amountMinor,
         amount: amountMinor / 100, category, note, timestamp: now(), automaticPayment: true,
         paymentSourceType: source, paymentSourceId: sourceId, paymentSourceMonth: month,
-        paymentStatus: 'paid', status: 'settled', ...extra }));
+        paymentStatus: 'paid', status: 'settled', ...extra });
     };
     const checkLink = async (kind, sourceId, key) => {
       const link = await t.get(user.collection('commitmentPayments').doc(fingerprint([kind,sourceId,key])));
@@ -106,7 +116,7 @@ export async function applyFinanceCommand(db, uid, input) {
         metodoPago: cardId ? 'tarjeta' : '', appRevision: revision + 1,
         classificationStatus: c.category === 'Sin clasificar' ? 'unclassified' : 'classified' };
       if (before) change(ref, data);
-      else writes.push(() => t.create(ref, { ...data, timestamp: now() }));
+      else createMovement({ ...data, timestamp: now() });
     } else if (c.action === 'card') {
       adjustCard(c.cardId, c.currency, -c.amountMinor);
       payment('credit_card', c.cardId, c.amountMinor, 'Tarjetas', 'Pago de tarjeta', { currency: c.currency, cardId: c.cardId });
@@ -165,6 +175,7 @@ export async function applyFinanceCommand(db, uid, input) {
       payment('pending', c.sourceId, c.amountMinor, pending.category || 'Gastos',
         'Abono a ' + String(pending.merchant || pending.category || 'gasto').slice(0,100),
         { currency: c.currency, previousPaidMinor: already, previousPaymentId: pending.lastPaymentId || null });
+      changes.push({ before: pending, after: { ...pending, estado: status, status } });
       change(target, { estado: status, status, pagos_abonados: (already + c.amountMinor)/100,
         lastPaymentId: ref.id, updatedAt: now() });
     } else {
@@ -178,6 +189,7 @@ export async function applyFinanceCommand(db, uid, input) {
         check(pending?.userId === uid && pending.lastPaymentId === ref.id &&
           cents(pending.pagos_abonados) === before.previousPaidMinor + amount,
           'Solo se puede deshacer el abono más reciente.');
+        changes.push({ before: pending, after: { ...pending, estado: 'pendiente', status: 'pendiente' } });
         change(target, { estado: 'pendiente', status: 'pendiente', pagos_abonados: before.previousPaidMinor/100,
           lastPaymentId: before.previousPaymentId, updatedAt: now() });
       }
@@ -222,6 +234,8 @@ export async function applyFinanceCommand(db, uid, input) {
       }
       if (Object.keys(patch).length) change(target, patch);
     }
+    check(after?.userId === uid);
+    await syncOverview(db, t, uid, [...changes, { before, after }]);
     for (const write of writes) write();
     const result = { transactionId: ref.id, duplicate: false };
     t.create(request, { hash, result, action: c.action, createdAt: now(),

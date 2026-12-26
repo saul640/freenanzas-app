@@ -17,13 +17,17 @@ App de finanzas personales construida con React + Vite, Firebase (Auth, Firestor
 
 ## Operación y control de calidad
 
-La [verificación de la actualización](docs/VERIFICACION_2026-12-26.md) explica los cambios contables, permisos, pruebas y recuperación. El acceso de asistentes se gestiona en [Conexiones MCP](https://freenanzas-app.web.app/mcp/connect). El servidor HTTP es `https://freenanzas-app.web.app/mcp`.
+La [actualización de Firebase](docs/ACTUALIZACION_FIREBASE_2026-12-26.md) explica el inicio rápido, las pruebas de navegador, las dependencias y la recuperación. La [revisión anterior](docs/VERIFICACION_2026-12-26.md) documenta las reglas contables y los permisos. El acceso de asistentes se gestiona en [Conexiones MCP](https://freenanzas-app.web.app/mcp/connect). El servidor HTTP es `https://freenanzas-app.web.app/mcp`.
 
-## Desarrollo Local
+## Desarrollo local
+
+Para la web se usaron Node 24 y npm 11.21.3. Functions usa Node 22. Instala cada conjunto de dependencias con su versión de Node y conserva los dos archivos de bloqueo.
 
 ```bash
-npm ci
+# Con Node 22
 npm --prefix functions ci
+# Con Node 24 y npm 11
+npm ci
 npm run dev
 ```
 
@@ -35,13 +39,18 @@ npx firebase-tools functions:secrets:set GEMINI_API_KEY
 
 ## Despliegue
 
-Usa Node 22. Antes de publicar, revisa `functions/.env.example` y mantén las variables de entorno del proyecto fuera de Git. El origen MCP y las opciones de contabilidad y evidencias deben coincidir con la versión ya publicada. Comprueba que los dos planes del servidor coincidan con la web. Los secretos de PayPal y Gemini pertenecen a Secret Manager.
+Antes de publicar, revisa `functions/.env.example` y mantén las variables de entorno del proyecto fuera de Git. El origen MCP y las opciones de contabilidad y evidencias deben coincidir con la versión ya publicada. Comprueba que los dos planes del servidor coincidan con la web. Los secretos de PayPal y Gemini pertenecen a Secret Manager.
 
 ```bash
-npm run build
-npm run test:guide
-npx firebase-tools deploy --only functions --project freenanzas-app
+# Web con Node 24
+npm run lint && npm test && npm run build && npm run test:guide
+npm run test:browser
+# Backend con Node 22
+npm run test:emulators
+npx firebase-tools deploy --only firestore:indexes --project freenanzas-app
+# Espera a que los índices estén listos.
 npx firebase-tools deploy --only firestore:rules,storage --project freenanzas-app
+npx firebase-tools deploy --only functions --project freenanzas-app
 npx firebase-tools deploy --only hosting --project freenanzas-app
 ```
 
@@ -66,7 +75,7 @@ y vuelve a probar PayPal, Firebase Auth y App Check desde el dominio final.
 Valida la configuración local de producción antes de desplegar:
 
 ```bash
-PAYPAL_ENV=live npm run verify:payments
+PAYPAL_ENV=live npm run verify:payments -- .env.local
 ```
 
 El verificador no imprime credenciales ni IDs completos; solo confirma presencia,
@@ -78,6 +87,7 @@ formato esperado y consistencia básica con la UI y Cloud Functions.
 |------|-------------|
 | `/transactions/{id}` | Transacciones globales (filtradas por `userId`) |
 | `/users/{uid}/` | Perfil del usuario |
+| `/users/{uid}/ledgerViews/current` | Saldos por moneda y cantidad de movimientos. Solo el servidor actualiza el resumen. |
 | `/users/{uid}/creditCards/` | Tarjetas de crédito |
 | `/users/{uid}/recurring/` | Gastos recurrentes |
 | `/users/{uid}/categories/` | Categorías personalizadas |

@@ -1,3 +1,4 @@
+import { prepareOverview, buildOverview } from './ledgerOverview.js';
 // Exercise the public MCP contract with the official client, real HTTP and
 // the local Firestore emulator only. No production accounts or network keys.
 import test from 'node:test';
@@ -32,6 +33,7 @@ test('MCP over HTTP with real repositories, 22 tools, import approval, replay an
     await deleteApp(app);
   });
   await user.set({name:'Prueba',currency:'DOP',isPro:true});
+  await prepareOverview(db,uid);
   await user.collection('recurring').doc('renta').set({active:true,name:'Renta',amount:79.42,currency:'DOP',frequency:'monthly',startDate:'2026-01-01'});
   await new Promise(resolve=>http.listen(0,'127.0.0.1',resolve));
   const origin='http://127.0.0.1:'+http.address().port,resource=origin+'/mcp';
@@ -117,9 +119,94 @@ test('MCP over HTTP with real repositories, 22 tools, import approval, replay an
   const next=await invoke('list_transactions',{cursor:page.nextCursor,limit:2});
   assert.equal(new Set([...page.items,...next.items].map(r=>r.id)).size,4);
   assert.deepEqual([...completed].sort(),catalog.map(tool=>tool.name).sort());
+  const actual = (await user.collection('ledgerViews').doc('current').get()).data();
+  const expected = buildOverview((await db.collection('transactions').where('userId','==',uid).get()).docs.map(d=>d.data()));
+  assert.equal(actual.count,expected.count);
+  const ordered = groups=>groups.sort((a,b)=>String(a.currency).localeCompare(String(b.currency)));
+  assert.deepEqual(ordered(actual.balances),ordered(expected.balances));
   const connections=await oauth.connections('demo');
   await oauth.revokeConnection(connections.connections[0].id,'demo');
   const denied=await fetch(resource,{method:'POST',headers});
   assert.equal(denied.status,401);
   assert.equal((await denied.json()).error,'invalid_token');
+});
+
+test('Conexiones simultáneas con permisos propios, dos titulares y renovación independiente', async t => {
+  assert.match(process.env.FIRESTORE_EMULATOR_HOST||'',/^127\.0\.0\.1:\d+$/);
+  const app=initializeApp({projectId:'demo-freenanzas'},randomUUID());
+  const db=getFirestore(app), owners=[randomUUID(),randomUUID()];
+  const http=createServer();
+  const clients=[], pendingLimits=new Set();
+  t.after(async () => {
+    await Promise.all(clients.map(client=>client.close()));
+    http.closeAllConnections();
+    await new Promise(resolve=>http.close(resolve));
+    await Promise.all([...pendingLimits]);
+    await db.terminate();
+    await deleteApp(app);
+  });
+  for (const [i,uid] of owners.entries()) {
+    await db.doc('users/'+uid).set({name:'Perfil '+i,currency:'DOP',isPro:true});
+    await db.collection('transactions').add({userId:uid,type:'income',currency:'USD',amount:3+i,date:'2026-12-04'});
+  }
+  await new Promise(resolve=>http.listen(0,'127.0.0.1',resolve));
+  const origin='http://127.0.0.1:'+http.address().port, resource=origin+'/mcp';
+  const store=firestoreStore(db);
+  const rateLimit=async(key,limit)=>{
+    const job=store.rateLimit(owners[0]+'_'+key,limit);
+    pendingLimits.add(job);
+    try { return await job; } finally {pendingLimits.delete(job);}
+  };
+  const opts={origin,store:{...store,rateLimit},
+    repository:financeRepository(db),ledger:accountingRepository(db,{enabled:true}),
+    verifyIdentity:async token=>({uid:owners[Number(token)],auth_time:Math.floor(Date.now()/1000)}),
+    checkUser:async uid=>assert.ok(owners.includes(uid))};
+  const oauth=createOAuth(opts);
+  http.on('request',createMcpApp(opts));
+  const authorize=async (name, owner, scope) => {
+    const redirect_uri=origin+'/callback/'+name;
+    const {client_id}=await oauth.register({client_name:name,redirect_uris:[redirect_uri]});
+    const code_verifier=randomUUID()+randomUUID();
+    const params=new URLSearchParams({response_type:'code',client_id,redirect_uri,resource,scope,
+      code_challenge_method:'S256',code_challenge:createHash('sha256').update(code_verifier).digest('base64url'),state:randomUUID()});
+    const approved=await oauth.approve(params.toString(),String(owner),true);
+    const code=new URL(approved.redirect_url).searchParams.get('code');
+    const token=await oauth.exchange({client_id,grant_type:'authorization_code',code,redirect_uri,code_verifier,resource});
+    const renew=()=>oauth.exchange({client_id,grant_type:'refresh_token',refresh_token:token.refresh_token,resource});
+    return {token,renew,name};
+  };
+  const connect=async ({name,token})=>{
+    const client=new Client({name,version:'1.0'});
+    clients.push(client);
+    const headers={Authorization:'Bearer '+token.access_token};
+    await client.connect(new StreamableHTTPClientTransport(new URL(resource),{requestInit:{headers}}));
+    return client;
+  };
+  const grants=await Promise.all([authorize('Lector',0,'finance:read'),authorize('Gestor',0,SCOPES.join(' ')),
+    authorize('Otro',1,'finance:read')]);
+  const [reader,writer,other]=await Promise.all(grants.map(connect));
+  const fetchData=async (client,name) => {
+    const result=await client.callTool({name,arguments:{}});
+    assert.ok(!result.isError);
+    return JSON.parse(result.content[0].text);
+  };
+  const results=await Promise.all(clients.map(client=>fetchData(client,'get_profile')));
+  assert.deepEqual(results.map(profile=>profile.name),['Perfil 0','Perfil 0','Perfil 1']);
+  const ledgers=await Promise.all(clients.map(client=>fetchData(client,'list_transactions')));
+  assert.deepEqual(ledgers.map(rows=>rows.items.map(tx=>tx.amount)),[[3],[3],[4]]);
+  assert.ok((await reader.callTool({name:'create_transaction',arguments:{requestId:randomUUID(),amount:2,
+    type:'expense',date:'2026-12-01',category:'Casa'}})).isError);
+  const list=(await oauth.connections('0')).connections;
+  assert.equal(list.length,2);
+  const id=list.find(grant=>grant.clientName==='Lector').id;
+  await oauth.revokeConnection(id,'0');
+  await assert.rejects(grants[0].renew(),/invalid_grant|invalid_token/);
+  assert.equal((await fetch(resource,{method:'POST',headers:{Authorization:'Bearer '+grants[0].token.access_token}})).status,401);
+  assert.equal((await oauth.connections('0')).connections.length,1);
+  assert.equal((await oauth.connections('1')).connections.length,1);
+  const renewed=await grants[1].renew();
+  const reconnected=await connect({name:'Gestor',token:renewed});
+  assert.equal((await fetchData(reconnected,'get_profile')).name,'Perfil 0');
+  assert.equal((await fetchData(other,'get_profile')).name,'Perfil 1');
+  assert.equal((await writer.listTools()).tools.length,22);
 });

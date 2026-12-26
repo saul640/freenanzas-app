@@ -1,5 +1,9 @@
 import { FieldPath, Timestamp } from 'firebase-admin/firestore';
 export function firestoreStore(db) {
+  // Requests from several clients can share a counter. Queue only that key
+  // inside this warm instance. Firestore still enforces the ceiling atomically
+  // across instances, and a failed transaction never consumes a local permit.
+  const limits = new Map();
   const ref = (kind, id) => db.collection(`mcp_${kind}`).doc(id);
   const ttl = value => ({ ...value, deleteAfter: Timestamp.fromMillis(value.expiresAt || Date.now() + 86400000) });
   return {
@@ -31,13 +35,20 @@ export function firestoreStore(db) {
         nextCursor: snap.size > 50 ? docs.at(-1).id : null };
     },
     async rateLimit(key, maximum) {
-      const now = Date.now(); const window = Math.floor(now / 60000);
-      return db.runTransaction(async tx => {
-        const doc = ref('limits', key); const old = (await tx.get(doc)).data();
+      const countRequest = () => db.runTransaction(async tx => {
+        const doc = ref('limits', key);
+        const old = (await tx.get(doc)).data();
+        const now = Date.now(), window = Math.floor(now / 60000);
         const count = old?.window === window ? old.count + 1 : 1;
         if (count > maximum) return false;
-        tx.set(doc, ttl({ count, window, expiresAt: now + 120000 })); return true;
+        tx.set(doc, ttl({ count, window, expiresAt: now + 120000 }));
+        return true;
       });
+      const previous = limits.get(key) || Promise.resolve();
+      const current = previous.then(countRequest, countRequest);
+      limits.set(key, current);
+      try { return await current; }
+      finally { if (limits.get(key) === current) limits.delete(key); }
     },
   };
 }

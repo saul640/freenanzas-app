@@ -1,19 +1,17 @@
-import { getTransactionAmountMinor } from '../utils/transactionTotals';
-import { projectPostedTransactions, isLedgerTransaction } from '../utils/accounting';
+import { isLedgerTransaction } from '../utils/accounting';
 import React, { useState, useEffect, useMemo } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { collection, addDoc, doc, getDoc, getDocsFromServer, onSnapshot, query, where, serverTimestamp } from 'firebase/firestore';
 import { db } from '../firebase';
 import { useAuth } from '../hooks/useAuth';
-import { useLoans } from '../hooks/useLoans';
-import { scanReceiptWithAI, getBestCategory, consultPreventiveAI, consultPreventiveAILocal, calcAhorroRecomendado } from '../lib/gemini';
+import PurchaseCheck from './PurchaseCheck';
+import { scanReceiptWithAI, getBestCategory } from '../lib/gemini';
 import PaywallModal from './PaywallModal';
 import { getSmartCategoryIcon } from '../utils/smartCategoryIcon';
 
 import { localDateKey } from '../utils/date';
 import { parseDopToMinorUnits } from '../utils/money';
 import { saveMovement, movementError } from '../lib/finance';
-import { occurrences, installment, shiftMonth } from '../../functions/calendar';
 
 const expenseCategories = [
     { name: 'Comida', icon: 'shopping_cart' },
@@ -50,7 +48,6 @@ const CATEGORY_COLORS = [
 ];
 
 const normalizeCategoryName = (value) => value.trim().toLowerCase();
-const getCardBalanceDOP = (card) => card.balanceDOP ?? card.balanceALaFecha ?? card.balance ?? 0;
 const toISODate = (value) => {
     if (!value) return null;
     if (typeof value === 'string') return value;
@@ -70,15 +67,15 @@ const isNearDate = (a, b, maxDays = 1) => {
 export default function AddTransaction() {
     const navigate = useNavigate();
     const { txId } = useParams();
+    const [params,setParams] = useSearchParams();
     const { currentUser, isProUser: isPro } = useAuth();
-    const appId = 'finanzas_boveda_dual_v2';
 
     // ─── Edit Mode State ───
     const [editingRecord, setEditingRecord] = useState(null);
     const isEditMode = editingRecord !== null;
 
     const [type, setType] = useState('expense');
-    const [currency, setCurrency] = useState('DOP');
+    const [currency, setCurrency] = useState(params.get('currency') === 'USD' ? 'USD' : 'DOP');
     const [amount, setAmount] = useState('');
     const [category, setCategory] = useState('Comida');
     const [date, setDate] = useState(localDateKey());
@@ -109,11 +106,7 @@ export default function AddTransaction() {
     const [creatingCategory, setCreatingCategory] = useState(false);
 
     // ─── AI Quick-Consult State ───
-    const [showAIConsult, setShowAIConsult] = useState(false);
-    const [aiItemName, setAiItemName] = useState('');
-    const [aiItemPrice, setAiItemPrice] = useState('');
-    const [aiResult, setAiResult] = useState(null);
-    const [aiLoading, setAiLoading] = useState(false);
+    const [showAIConsult, setShowAIConsult] = useState(!txId && params.get('consulta') === '1');
 
     // Paywall state
     const [showPaywall, setShowPaywall] = useState(false);
@@ -286,139 +279,16 @@ export default function AddTransaction() {
         return () => unsubscribe();
     }, [currentUser]);
 
-    // ─── Financial data for AI consult ───
-    const { loans, totalDeuda: totalLoanDebt } = useLoans(currentUser?.uid);
-    const [budgetLimit, setBudgetLimit] = useState(0);
-    const [transactions, setTransactions] = useState([]);
     const [creditCards, setCreditCards] = useState([]);
-    const [recurringItems, setRecurringItems] = useState([]);
-
     useEffect(() => {
         if (!currentUser || !db) return;
-        const mk = `${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, '0')}`;
-        getDoc(doc(db, 'users', currentUser.uid, 'budgets', mk)).then(s => { if (s.exists()) setBudgetLimit(s.data().globalLimit || 0); }).catch(() => { });
-    }, [currentUser]);
-
-    useEffect(() => {
-        if (!currentUser || !db) return;
-        const month = localDateKey().slice(0, 7);
-        return onSnapshot(query(collection(db, 'transactions'), where('userId', '==', currentUser.uid),
-            where('date', '>=', month + '-01'), where('date', '<', shiftMonth(month, 1) + '-01')), snap => {
-            setTransactions(snap.docs.map(d => ({ id: d.id, ...d.data() })));
-        });
-    }, [currentUser]);
-
-    useEffect(() => {
-        if (!currentUser || !db || !appId) {
-            setCreditCards([]);
-            setCardsLoading(false);
-            return;
-        }
-        setCardsLoading(true);
         return onSnapshot(collection(db, 'users', currentUser.uid, 'creditCards'), snap => {
-            setCreditCards(snap.docs.map(d => ({ id: d.id, ...d.data() })));
+            setCreditCards(snap.docs.map(d => ({ ...d.data(), id: d.id })));
             setCardsLoading(false);
         }, () => {
             setCardsLoading(false);
         });
-    }, [currentUser, appId]);
-
-    useEffect(() => {
-        if (!currentUser || !db) return;
-        return onSnapshot(collection(db, 'users', currentUser.uid, 'recurring'), snap => {
-            setRecurringItems(snap.docs.map(d => ({ id: d.id, ...d.data() })).filter(r => r.active));
-        });
     }, [currentUser]);
-
-    const { budgetSpent, monthlyIncome, categorySpending } = useMemo(() => {
-        const now = new Date();
-        let spent = 0, income = 0;
-        const catMap = Object.create(null);
-        projectPostedTransactions(transactions).forEach(tx => {
-            const d = tx.date ? new Date(`${tx.date}T12:00:00`) : tx.timestamp?.toDate ? tx.timestamp.toDate() : null;
-            if (!d || d.getMonth() !== now.getMonth() || d.getFullYear() !== now.getFullYear()) return;
-            if (tx.type === 'income') income += getTransactionAmountMinor(tx);
-            else if (tx.type === 'expense') {
-                const catLower = (tx.category || '').toLowerCase();
-                if (['ahorro', 'ahorro e inversión'].includes(catLower)) return; // excluir ahorros del gasto
-                spent += getTransactionAmountMinor(tx);
-                const c = tx.category || 'Otros';
-                if (!catMap[c]) catMap[c] = { name: c, amount: 0 };
-                catMap[c].amount += getTransactionAmountMinor(tx);
-            }
-        });
-        return { budgetSpent: spent / 100, monthlyIncome: income / 100, categorySpending: Object.values(catMap).map(item => ({ ...item, amount: item.amount / 100 })) };
-    }, [transactions]);
-
-    const totalCardDebt = useMemo(() => creditCards.reduce((s, c) => s + getCardBalanceDOP(c), 0), [creditCards]);
-    const cardBalanceAlCorte = useMemo(() => creditCards.reduce((s, c) => s + (c.balanceAlCorte || 0), 0), [creditCards]);
-    const credimasTotalAdeudado = useMemo(() => creditCards.reduce((s, c) => s + (c.credimasTotalAdeudado || 0), 0), [creditCards]);
-
-    // ─── Cash Flow: overdue + upcoming payments ───
-    const { cuotasVencidas, cuotasProximasAVencer } = useMemo(() => {
-        const now = new Date();
-        const todayDay = now.getDate();
-        const curMK = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
-        let vencidas = 0, proximas = 0;
-
-        // Recurring expenses
-        recurringItems.forEach(r => {
-            if (r.type === 'credit_card' || (r.currency && r.currency !== 'DOP')) return;
-            for (const due of occurrences(r, curMK)) {
-                const days = Number(due.date.slice(-2)) - todayDay;
-                if (days < 0) vencidas += due.pendingAmount;
-                else if (days <= 15) proximas += due.pendingAmount;
-            }
-        });
-
-        // Loans not paid this month
-        (loans || []).forEach(l => {
-            if (l.pagadoEsteMes) return;
-            const dueDay = l.diaDePago || 15;
-            if (todayDay > dueDay) vencidas += installment(l);
-            else if (dueDay - todayDay <= 15) proximas += installment(l);
-        });
-
-        // Credit card payments due
-        creditCards.forEach(c => {
-            const dueDay = c.fechaLimitePago || c.paymentDueDay || 25;
-            const bal = Math.min(c.balanceAlCorte || 0, getCardBalanceDOP(c));
-            if (bal > 0) {
-                if (todayDay > dueDay) vencidas += bal;
-                else if (dueDay - todayDay <= 15) proximas += bal;
-            }
-        });
-
-        return { cuotasVencidas: vencidas, cuotasProximasAVencer: proximas };
-    }, [recurringItems, loans, creditCards]);
-
-    const totalDeudaGlobal = totalCardDebt + totalLoanDebt + credimasTotalAdeudado;
-    const ahorroRecomendado = useMemo(() => calcAhorroRecomendado(monthlyIncome, totalDeudaGlobal), [monthlyIncome, totalDeudaGlobal]);
-
-    const handleAIConsult = async () => {
-        if (!aiItemName.trim() || !aiItemPrice) return;
-        setAiLoading(true);
-        const payload = {
-            itemName: aiItemName.trim(), itemPrice: parseFloat(aiItemPrice) || 0,
-            budgetLimit, budgetSpent, totalLoanDebt, totalCardDebt,
-            cardBalanceAlCorte, credimasTotalAdeudado, monthlyIncome, categorySpending,
-            cuotasVencidas, cuotasProximasAVencer, ahorroRecomendado,
-        };
-        try {
-            if (!isPro) {
-                // Modo Freemium: simula un pequeño retraso para una experiencia suave
-                await new Promise(resolve => setTimeout(resolve, 600));
-                setAiResult(consultPreventiveAILocal(payload));
-            } else {
-                const result = await consultPreventiveAI(payload);
-                setAiResult(result);
-            }
-        } catch (e) {
-            console.warn('Gemini preventive AI failed, using local:', e.message);
-            setAiResult(consultPreventiveAILocal(payload));
-        }
-        setAiLoading(false);
-    };
 
     React.useEffect(() => {
         if (!mergedCategories.length) {
@@ -559,10 +429,10 @@ export default function AddTransaction() {
     return (
         <div className="flex flex-col min-h-screen bg-[#f7f9f8]">
             {/* Header */}
-            <header className="px-6 py-4 flex items-center justify-between">
-                <button onClick={() => { if (isEditMode) { setEditingRecord(null); } navigate(-1); }} className="text-sm text-gray-500 font-medium">{isEditMode ? 'Cancelar Edición' : 'Cancelar'}</button>
-                <h1 className="text-lg font-bold">{isEditMode ? 'Editar Transacción' : 'Añadir Transacción'}</h1>
-                <a href="/guia/#filtro-ia" className="text-xs font-semibold text-emerald-800 underline underline-offset-4 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-800">Ayuda</a>
+            <header className="px-4 py-3 flex items-center justify-between gap-3">
+                <button onClick={() => { if (isEditMode) { setEditingRecord(null); } navigate(-1); }} className="min-h-11 text-sm text-gray-600 font-medium">{isEditMode ? 'Cancelar Edición' : 'Cancelar'}</button>
+                <h1 className="text-center text-base leading-tight font-bold min-[390px]:text-lg">{isEditMode ? 'Editar Transacción' : 'Añadir Transacción'}</h1>
+                <a href="/guia/#filtro-ia" className="flex min-h-11 items-center text-xs font-semibold text-emerald-800 underline underline-offset-4 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-800">Ayuda</a>
             </header>
 
             <form onSubmit={handleSubmit} className="flex-1 flex flex-col">
@@ -911,16 +781,11 @@ export default function AddTransaction() {
                     {type === 'expense' && (
                         <button
                             type="button"
-                            onClick={() => {
-                                setAiItemName(note || '');
-                                setAiItemPrice(amount || '');
-                                setAiResult(null);
-                                setShowAIConsult(true);
-                            }}
+                            onClick={() => setShowAIConsult(true)}
                             className="w-full mb-3 bg-gradient-to-r from-cyan-500 to-blue-600 text-white font-bold py-3 rounded-2xl active:scale-[0.98] transition-transform flex items-center justify-center gap-2 text-sm shadow-md"
                         >
                             <span className="material-symbols-rounded text-lg">smart_toy</span>
-                            ¿Debería comprar esto? Consultar IA 🤖
+                            Evaluar compra con el filtro IA
                         </button>
                     )}
                     <button
@@ -937,100 +802,11 @@ export default function AddTransaction() {
                 </div>
             </form>
 
-            {/* ══════════ AI CONSULT MODAL ══════════ */}
-            {showAIConsult && (
-                <div className="fixed inset-0 z-50 flex items-end justify-center">
-                    <div className="absolute inset-0 bg-black/40 backdrop-blur-sm" onClick={() => setShowAIConsult(false)} />
-                    <div className="relative w-full max-w-md bg-white rounded-t-[32px] p-6 pb-8 max-h-[80vh] overflow-y-auto animate-in slide-in-from-bottom duration-300">
-                        <div className="w-12 h-1.5 bg-gray-200 rounded-full mx-auto mb-4" />
-                        <div className="flex items-center gap-2 mb-4">
-                            <span className="material-symbols-rounded text-cyan-500 text-2xl">smart_toy</span>
-                            <h2 className="text-lg font-extrabold text-gray-900">Filtro Preventivo IA</h2>
-                        </div>
-
-                        <div className="space-y-3 mb-5">
-                            <div>
-                                <label className="text-xs font-bold text-gray-500 uppercase tracking-wider mb-1 block">¿Qué quieres comprar?</label>
-                                <input value={aiItemName} onChange={e => setAiItemName(e.target.value)} placeholder="Ej. AirPods, cena, zapatos..." className="w-full bg-gray-50 rounded-2xl px-4 py-3 text-sm font-medium outline-none" />
-                            </div>
-                            <div>
-                                <label className="text-xs font-bold text-gray-500 uppercase tracking-wider mb-1 block">¿Cuánto cuesta? (RD$)</label>
-                                <input type="number" value={aiItemPrice} onChange={e => setAiItemPrice(e.target.value)} placeholder="0" className="w-full bg-gray-50 rounded-2xl px-4 py-3 text-sm font-medium outline-none" />
-                            </div>
-                        </div>
-
-                        <button onClick={handleAIConsult} disabled={aiLoading || !aiItemName.trim() || !aiItemPrice} className="w-full bg-gradient-to-r from-cyan-500 to-blue-600 text-white font-bold py-3.5 rounded-2xl disabled:opacity-50 active:scale-[0.98] transition-transform flex items-center justify-center gap-2 mb-5">
-                            {aiLoading ? (
-                                <><span className="material-symbols-rounded animate-spin text-lg">progress_activity</span> Analizando...</>
-                            ) : (
-                                <><span className="material-symbols-rounded text-lg">auto_awesome</span> Analizar Compra</>
-                            )}
-                        </button>
-
-                        {/* AI Result */}
-                        {aiResult && (
-                            <div className="space-y-3 animate-in fade-in duration-300">
-                                {/* Banner Upsell PRO para usuarios gratuitos */}
-                                {!isPro && (
-                                    <div className="bg-gradient-to-br from-violet-600 via-indigo-600 to-blue-600 rounded-[22px] p-5 text-white shadow-md flex flex-col gap-3 relative overflow-hidden">
-                                        <div className="absolute -top-10 -right-10 w-20 h-20 bg-white/10 rounded-full blur-xl" />
-                                        <div className="flex gap-2.5 items-start">
-                                            <span className="material-symbols-rounded text-2xl text-amber-300 animate-pulse shrink-0">workspace_premium</span>
-                                            <div className="flex-1">
-                                                <h4 className="font-extrabold text-xs">Filtro Preventivo Local Activo</h4>
-                                                <p className="text-[10px] text-white/90 mt-1 leading-relaxed">
-                                                    Estás usando el motor local de economía conductual. Desbloquea <strong>Gemini Pro</strong> para recibir análisis ultra-personalizados de tus patrones financieros reales.
-                                                </p>
-                                            </div>
-                                        </div>
-                                        <button type="button" onClick={() => { setShowAIConsult(false); setShowPaywall(true); }} className="w-full bg-white hover:bg-gray-100 text-indigo-700 font-bold py-2 rounded-xl text-[10px] transition-colors shadow-sm flex items-center justify-center gap-1">
-                                            Activar Inteligencia Artificial Pro 🚀
-                                        </button>
-                                    </div>
-                                )}
-
-                                {/* Traffic Light Semaphore */}
-                                <div className="flex items-center justify-center gap-3 py-2">
-                                    <div className={`w-5 h-5 rounded-full transition-all duration-500 ${aiResult.nivelRiesgo === 'rojo' ? 'bg-red-500 shadow-lg shadow-red-500/50 scale-125' : 'bg-red-200'}`} />
-                                    <div className={`w-5 h-5 rounded-full transition-all duration-500 ${aiResult.nivelRiesgo === 'amarillo' ? 'bg-amber-400 shadow-lg shadow-amber-400/50 scale-125' : 'bg-amber-200'}`} />
-                                    <div className={`w-5 h-5 rounded-full transition-all duration-500 ${aiResult.nivelRiesgo === 'verde' ? 'bg-green-500 shadow-lg shadow-green-500/50 scale-125' : 'bg-green-200'}`} />
-                                </div>
-
-                                <div className={`rounded-2xl p-5 ${aiResult.nivelRiesgo === 'verde' ? 'bg-green-50 border border-green-100' : aiResult.nivelRiesgo === 'amarillo' ? 'bg-amber-50 border border-amber-100' : 'bg-red-50 border border-red-100'}`}>
-                                    <div className="flex items-center gap-2 mb-2">
-                                        <span className="text-2xl">{aiResult.emoji}</span>
-                                        <span className={`font-extrabold text-lg uppercase ${aiResult.nivelRiesgo === 'verde' ? 'text-green-700' : aiResult.nivelRiesgo === 'amarillo' ? 'text-amber-700' : 'text-red-700'}`}>
-                                            {aiResult.recomendacion === 'comprar' ? '¡Puedes comprar!' : aiResult.recomendacion === 'posponer' ? 'Mejor posponer' : 'Evitar esta compra'}
-                                        </span>
-                                    </div>
-                                    <p className="text-sm text-gray-700 leading-relaxed">{aiResult.razon}</p>
-                                </div>
-
-                                {aiResult.detalleFinanciero && (
-                                    <div className="bg-gray-50 rounded-xl p-3 flex items-start gap-2">
-                                        <span className="material-symbols-rounded text-gray-400 text-lg">account_balance</span>
-                                        <p className="text-xs text-gray-600">{aiResult.detalleFinanciero}</p>
-                                    </div>
-                                )}
-
-                                {aiResult.alternativa && (
-                                    <div className="bg-blue-50 rounded-xl p-3 flex items-start gap-2">
-                                        <span className="material-symbols-rounded text-blue-400 text-lg">lightbulb</span>
-                                        <p className="text-xs text-blue-700">{aiResult.alternativa}</p>
-                                    </div>
-                                )}
-
-                                {aiResult.impactoDeuda && (
-                                    <div className="bg-orange-50 rounded-xl p-3 flex items-start gap-2">
-                                        <span className="material-symbols-rounded text-orange-400 text-lg">warning</span>
-                                        <p className="text-xs text-orange-700">{aiResult.impactoDeuda}</p>
-                                    </div>
-                                )}
-                            </div>
-                        )}
-                    </div>
-                </div>
-            )}
+            {showAIConsult && <PurchaseCheck currency={currency} name={note} amount={amount}
+                close={() => {
+                    setShowAIConsult(false);
+                    if (params.has('consulta')) setParams({currency}, {replace:true});
+                }}/>}
             {/* ══════════ DUPLICATE ALERT MODAL ══════════ */}
             {duplicateAlert.show && (
                 <div className="fixed inset-0 z-50 flex items-end justify-center">

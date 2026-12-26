@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useRef } from 'react';
 import { useNavigate, Navigate } from 'react-router-dom';
 import { useAuth } from '../hooks/useAuth';
 
@@ -7,19 +7,19 @@ const slides = [
         image: '/piggy-bank.png',
         title: '¡Bienvenido a tu',
         titleHighlight: 'libertad financiera!',
-        description: 'Toma el control de tus finanzas en RD$ y alcanza tus metas más rápido.'
+        description: 'Registra ingresos y gastos en pesos o dólares. Consulta cada moneda por separado.'
     },
     {
         icon: 'pie_chart',
         title: 'Presupuestos',
         titleHighlight: 'inteligentes',
-        description: 'Organiza tus gastos con la regla 50/30/20 y nunca pierdas el control.'
+        description: 'Define un límite mensual y revisa las alertas antes de superarlo.'
     },
     {
         icon: 'savings',
         title: 'Metas de',
         titleHighlight: 'ahorro reales',
-        description: 'Crea tu fondo de emergencia y ahorra para lo que realmente importa.'
+        description: 'Abre Mi plan financiero para reservar tu ahorro y ver los pagos de los próximos 90 días.'
     }
 ];
 
@@ -31,7 +31,19 @@ export default function Onboarding() {
     const [error, setError] = useState('');
     const [showGoogleRecovery, setShowGoogleRecovery] = useState(false);
     const [resetMessage, setResetMessage] = useState('');
-    const [showOnboarding, setShowOnboarding] = useState(true);
+    const gesture = useRef(null);
+    const [showOnboarding, setShowOnboarding] = useState(() => {
+        try { return localStorage.getItem('hasSeenOnboarding') !== 'true'; }
+        catch { return true; }
+    });
+    function rememberIntro(done) {
+        try {
+            if (done) localStorage.setItem('hasSeenOnboarding', 'true');
+            else localStorage.removeItem('hasSeenOnboarding');
+        } catch { /* Private browsing may disable storage. */ }
+        if (!done) setCurrentSlide(0);
+        setShowOnboarding(!done);
+    }
 
     // Auth form state
     const [authMode, setAuthMode] = useState('login'); // 'login' | 'register'
@@ -40,20 +52,12 @@ export default function Onboarding() {
     const [name, setName] = useState('');
     const [showPassword, setShowPassword] = useState(false);
 
-    useEffect(() => {
-        const hasSeen = localStorage.getItem('hasSeenOnboarding');
-        if (hasSeen === 'true') {
-            setShowOnboarding(false);
-        }
-    }, []);
-
     if (currentUser) {
         return <Navigate to="/" />;
     }
 
     const markOnboardingSeen = () => {
-        localStorage.setItem('hasSeenOnboarding', 'true');
-        setShowOnboarding(false);
+        rememberIntro(true);
     };
 
     const handleNext = () => {
@@ -153,22 +157,22 @@ export default function Onboarding() {
     // ─── Auth Screen (after onboarding slides) ───
     if (!showOnboarding) {
         return (
-            <div className="flex flex-col min-h-screen bg-[#f7f9f8] items-center justify-center px-6 relative">
+            <div className="flex flex-col min-h-screen bg-[#f7f9f8] items-center justify-center px-4 py-6 relative auth-screen text-slate-900">
                 {/* Decorative background */}
                 <div className="absolute top-0 left-0 w-full h-72 bg-gradient-to-br from-primary/20 to-emerald-100 rounded-b-[40%] -z-0" />
                 <div className="absolute top-20 right-10 w-20 h-20 bg-primary/20 rounded-full blur-2xl -z-0" />
                 <div className="absolute bottom-20 left-10 w-32 h-32 bg-primary/15 rounded-full blur-3xl -z-0" />
 
                 {/* Logo */}
-                <div className="w-24 h-24 rounded-[1.5rem] overflow-hidden shadow-xl mb-6 bg-white flex items-center justify-center relative z-10 border-4 border-white">
-                    <img src="/piggy-bank.png" alt="Logo" className="w-20 h-20 object-contain" />
+                <div className="w-24 h-24 shrink-0 rounded-[1.5rem] overflow-hidden shadow-xl mb-6 bg-white flex items-center justify-center relative z-10 border-4 border-white">
+                    <img src="/piggy-bank.png" alt="Logo" width={80} height={80} className="w-20 h-20 object-contain" />
                 </div>
 
                 <div className="relative z-10 text-center mb-6">
                     <h1 className="text-3xl font-extrabold text-gray-900 leading-tight mb-1">
-                        <span className="text-primary">Freenanzas</span>
+                        <span className="text-emerald-900">Freenanzas</span>
                     </h1>
-                    <p className="text-gray-400 text-sm font-medium">Tu planificador financiero personal</p>
+                    <p className="text-slate-600 text-sm font-medium">Tu planificador financiero personal</p>
                 </div>
 
                 {/* Auth Card */}
@@ -176,14 +180,14 @@ export default function Onboarding() {
                     {/* Tabs */}
                     <div className="flex bg-gray-100 rounded-2xl p-1">
                         <button
-                            onClick={() => { setAuthMode('login'); setError(''); setShowGoogleRecovery(false); setResetMessage(''); }}
-                            className={`flex-1 py-2.5 rounded-xl text-sm font-bold transition-all ${authMode === 'login' ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-400'}`}
+                            aria-pressed={authMode === 'login'} onClick={() => { setAuthMode('login'); setError(''); setShowGoogleRecovery(false); setResetMessage(''); }}
+                            className={`flex-1 py-2.5 rounded-xl text-sm font-bold transition-all ${authMode === 'login' ? 'bg-white text-gray-900 shadow-sm' : 'text-slate-600'}`}
                         >
                             Iniciar Sesión
                         </button>
                         <button
-                            onClick={() => { setAuthMode('register'); setError(''); setShowGoogleRecovery(false); setResetMessage(''); }}
-                            className={`flex-1 py-2.5 rounded-xl text-sm font-bold transition-all ${authMode === 'register' ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-400'}`}
+                            aria-pressed={authMode === 'register'} onClick={() => { setAuthMode('register'); setError(''); setShowGoogleRecovery(false); setResetMessage(''); }}
+                            className={`flex-1 py-2.5 rounded-xl text-sm font-bold transition-all ${authMode === 'register' ? 'bg-white text-gray-900 shadow-sm' : 'text-slate-600'}`}
                         >
                             Registrarse
                         </button>
@@ -220,30 +224,30 @@ export default function Onboarding() {
                     <form onSubmit={handleEmailAuth} className="space-y-3">
                         {authMode === 'register' && (
                             <div className="relative">
-                                <span className="material-symbols-rounded absolute left-4 top-1/2 -translate-y-1/2 text-gray-300 text-xl">person</span>
+                                <span className="material-symbols-rounded absolute left-4 top-1/2 -translate-y-1/2 text-slate-500 text-xl">person</span>
                                 <input
                                     type="text" value={name} onChange={e => setName(e.target.value)}
-                                    placeholder="Nombre completo" required
+                                    aria-label="Nombre completo" name="name" autoComplete="name" placeholder="Nombre completo" required
                                     className="w-full bg-gray-50 rounded-2xl pl-12 pr-4 py-3.5 text-sm font-medium outline-none focus:ring-2 focus:ring-primary/30 border-none"
                                 />
                             </div>
                         )}
                         <div className="relative">
-                            <span className="material-symbols-rounded absolute left-4 top-1/2 -translate-y-1/2 text-gray-300 text-xl">mail</span>
+                            <span className="material-symbols-rounded absolute left-4 top-1/2 -translate-y-1/2 text-slate-500 text-xl">mail</span>
                             <input
                                 type="email" value={email} onChange={e => setEmail(e.target.value)}
-                                placeholder="Correo electrónico" required
+                                aria-label="Correo electrónico" name="email" autoComplete="username" placeholder="Correo electrónico" required
                                 className="w-full bg-gray-50 rounded-2xl pl-12 pr-4 py-3.5 text-sm font-medium outline-none focus:ring-2 focus:ring-primary/30 border-none"
                             />
                         </div>
                         <div className="relative">
-                            <span className="material-symbols-rounded absolute left-4 top-1/2 -translate-y-1/2 text-gray-300 text-xl">lock</span>
+                            <span className="material-symbols-rounded absolute left-4 top-1/2 -translate-y-1/2 text-slate-500 text-xl">lock</span>
                             <input
                                 type={showPassword ? 'text' : 'password'} value={password} onChange={e => setPassword(e.target.value)}
-                                placeholder="Contraseña" required minLength={6}
+                                aria-label="Contraseña" name="password" autoComplete={authMode === 'login' ? 'current-password' : 'new-password'} placeholder="Contraseña" required minLength={6}
                                 className="w-full bg-gray-50 rounded-2xl pl-12 pr-12 py-3.5 text-sm font-medium outline-none focus:ring-2 focus:ring-primary/30 border-none"
                             />
-                            <button type="button" onClick={() => setShowPassword(!showPassword)} className="absolute right-4 top-1/2 -translate-y-1/2 text-gray-300 hover:text-gray-500">
+                            <button type="button" aria-label={showPassword ? 'Ocultar contraseña' : 'Mostrar contraseña'} onClick={() => setShowPassword(!showPassword)} className="absolute right-4 top-1/2 -translate-y-1/2 text-slate-500 hover:text-gray-500">
                                 <span className="material-symbols-rounded text-xl">{showPassword ? 'visibility_off' : 'visibility'}</span>
                             </button>
                         </div>
@@ -274,7 +278,7 @@ export default function Onboarding() {
                     {/* Divider */}
                     <div className="flex items-center gap-3">
                         <div className="flex-1 h-px bg-gray-200" />
-                        <span className="text-xs text-gray-400 font-medium">o</span>
+                        <span className="text-xs text-slate-600 font-medium">o</span>
                         <div className="flex-1 h-px bg-gray-200" />
                     </div>
 
@@ -303,8 +307,8 @@ export default function Onboarding() {
 
                 {/* Replay onboarding */}
                 <button
-                    onClick={() => { localStorage.removeItem('hasSeenOnboarding'); setShowOnboarding(true); }}
-                    className="relative z-10 mt-4 text-[13px] font-semibold text-gray-400 hover:text-gray-600 transition-colors"
+                    onClick={() => rememberIntro(false)}
+                    className="relative z-10 mt-4 text-[13px] font-semibold text-slate-600 hover:text-gray-600 transition-colors"
                 >
                     Ver introducción de nuevo
                 </button>
@@ -317,7 +321,7 @@ export default function Onboarding() {
     const isLastSlide = currentSlide === slides.length - 1;
 
     return (
-        <div className="flex flex-col min-h-screen bg-[#f7f9f8]">
+        <div className="flex flex-col min-h-screen bg-[#f7f9f8] text-slate-900">
             {/* Top bar */}
             <div className="flex items-center justify-between px-6 pt-6">
                 <div className="flex items-center gap-2">
@@ -334,20 +338,30 @@ export default function Onboarding() {
             </div>
 
             {/* Content */}
-            <div className="flex-1 flex flex-col items-center justify-center px-8">
+            <div className="flex-1 flex flex-col items-center justify-center px-6 py-6 touch-pan-y"
+                onTouchStart={e => { gesture.current = e.touches.length === 1 ? e.touches[0] : null; }}
+                onTouchCancel={() => { gesture.current = null; }}
+                onTouchEnd={e => {
+                    const start = gesture.current;
+                    gesture.current = null;
+                    if (!start || !e.changedTouches.length) return;
+                    const end = e.changedTouches[0], dx = end.clientX - start.clientX;
+                    if (Math.abs(dx) > 45 && Math.abs(dx) > Math.abs(end.clientY - start.clientY) * 1.5)
+                        setCurrentSlide(i => Math.max(0, Math.min(slides.length - 1, i + (dx < 0 ? 1 : -1))));
+                }}>
                 {slide.image ? (
-                    <div className="w-72 h-72 rounded-3xl overflow-hidden shadow-lg mb-10">
-                        <img src={slide.image} alt="Onboarding" className="w-full h-full object-cover" />
+                    <div className="w-[min(15rem,58vw,32svh)] aspect-square rounded-3xl overflow-hidden shadow-lg mb-10">
+                        <img src={slide.image} alt="" className="w-full h-full object-cover" />
                     </div>
                 ) : (
                     <div className="w-40 h-40 rounded-full bg-primary/10 flex items-center justify-center mb-10">
-                        <span className="material-symbols-rounded text-primary" style={{ fontSize: '72px' }}>{slide.icon}</span>
+                        <span className="material-symbols-rounded text-emerald-800" style={{ fontSize: '72px' }}>{slide.icon}</span>
                     </div>
                 )}
 
-                <h1 className="text-3xl font-bold text-center leading-tight mb-4">
+                <h1 aria-live="polite" className="text-3xl font-bold text-center leading-tight mb-4">
                     {slide.title}<br />
-                    <span className="text-primary">{slide.titleHighlight}</span>
+                    <span className="text-emerald-800">{slide.titleHighlight}</span>
                 </h1>
                 <p className="text-gray-500 text-center text-base leading-relaxed max-w-xs">
                     {slide.description}
@@ -356,13 +370,15 @@ export default function Onboarding() {
 
             {/* Bottom */}
             <div className="px-8 pb-8 space-y-4">
+                {currentSlide > 0 && <button type="button" className="w-full min-h-11 font-semibold text-emerald-900"
+                    onClick={() => setCurrentSlide(value => value - 1)}>Anterior</button>}
                 <button
                     onClick={handleNext}
                     className="w-full bg-primary hover:bg-primary-dark text-black font-semibold py-4 rounded-2xl transition-all active:scale-[0.98] flex items-center justify-center gap-2 text-lg shadow-lg shadow-primary/20"
                 >
                     {isLastSlide ? 'Comenzar' : <>Continuar <span className="material-symbols-rounded">arrow_forward</span></>}
                 </button>
-                <p className="text-center text-sm text-gray-400">Paso {currentSlide + 1} de {slides.length}</p>
+                <p className="text-center text-sm text-slate-600">Paso {currentSlide + 1} de {slides.length}</p>
             </div>
         </div>
     );

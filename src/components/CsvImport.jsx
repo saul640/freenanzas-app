@@ -145,7 +145,8 @@ export default function CsvImport() {
   const [notice, setNotice] = useState('');
   const [savedBatch, setSavedBatch] = useState(null);
   const [history, setHistory] = useState([]);
-  const [historyBusy, setHistoryBusy] = useState(false);
+  const [historyBusy, setHistoryBusy] = useState(true);
+  const [historyRevision, setHistoryRevision] = useState(0);
   const [reviewedDuplicates, setReviewedDuplicates] = useState({});
   const [excludedRows, setExcludedRows] = useState({});
 
@@ -158,18 +159,20 @@ export default function CsvImport() {
     return () => { active = false; };
   }, [currentUser]);
 
-  const loadHistory = useCallback(async () => {
-    if (!currentUser || !functions) return;
+  const loadHistory = () => {
     setHistoryBusy(true);
-    try {
-      const result = await getCallable('listCsvImportBatches')({});
-      setHistory(result.data.batches || []);
-    } catch {
-      setError('No se pudo cargar el historial de importaciones. Los movimientos ya guardados siguen disponibles en el historial.');
-    } finally { setHistoryBusy(false); }
-  }, [currentUser]);
-
-  useEffect(() => { loadHistory(); }, [loadHistory]);
+    setHistoryRevision(value=>value+1);
+  };
+  useEffect(() => {
+    if (!currentUser || !functions) return;
+    let active = true;
+    getCallable('listCsvImportBatches')({}).then(result => {
+      if (active) setHistory(result.data.batches || []);
+    }).catch(() => {
+      if (active) setError('No se pudo cargar el historial de importaciones. Los movimientos ya guardados siguen disponibles en el historial.');
+    }).finally(() => { if (active) setHistoryBusy(false); });
+    return () => { active = false; };
+  }, [currentUser, historyRevision]);
 
   const reparse = useCallback((nextMatrix, nextMapping = mapping, nextDate = dateFormat, nextNumber = numberFormat) => {
     if (!nextMatrix.length) return;
@@ -278,15 +281,16 @@ export default function CsvImport() {
       const payload = await makeBatchPayload();
       const result = await getCallable('previewCsvImport')(payload);
       setAnalysis({ ...result.data, batchId: payload.batchId, rowsKey: JSON.stringify(eligibleRows.map((row) => [row.rowKey, row.amountMinor, row.date, row.type, row.category])) });
-      if (!result.data.complete) setNotice('La búsqueda revisó hasta 5,000 movimientos existentes y no cubre el historial completo. Revisa además el historial antes de confirmar.');
-      else setNotice('Análisis listo. Las coincidencias son sugerencias; no se omiten ni se eliminan movimientos automáticamente.');
+      if (!result.data.complete) setNotice('Más de 5,000 movimientos comparten fechas o referencias con este lote. Divide el archivo por fechas.');
+      else setNotice('Análisis listo. Las coincidencias son sugerencias. Tú decides qué filas importar.');
     } catch (analysisError) { setError(analysisError.message || 'No pudimos analizar el lote. Conservamos los datos para reintentar.'); }
     finally { setAnalyzing(false); }
   };
 
   const analysisStillCurrent = analysis && analysis.rowsKey === JSON.stringify(eligibleRows.map((row) => [row.rowKey, row.amountMinor, row.date, row.type, row.category]));
   const suggestions = useMemo(() => new Map((analysis?.matches || []).map((match) => [match.rowKey, match.candidates || []])), [analysis]);
-  const unreviewedMatches = eligibleRows.some((row) => (suggestions.get(row.rowKey) || []).length > 0 && !reviewedDuplicates[row.rowKey]);
+  const overLimit = new Set(analysis?.matches?.filter(match => match.tooMany).map(match => match.rowKey));
+  const unreviewedMatches = eligibleRows.some((row) => overLimit.has(row.rowKey) || (suggestions.get(row.rowKey) || []).length > 0 && !reviewedDuplicates[row.rowKey]);
 
   const handleCorrectRow = (rowKey, changes) => {
     setRows((previous) => previous.map((row) => row.rowKey === rowKey
@@ -296,16 +300,16 @@ export default function CsvImport() {
   };
 
   const handleConfirm = async () => {
-    if (!analysisStillCurrent || !analysis || unreviewedMatches || !canAnalyze) return;
+    if (!analysisStillCurrent || !analysis?.complete || unreviewedMatches || !canAnalyze) return;
     setSaving(true); setError(''); setNotice('');
     try {
-      const reviewedIds = Object.fromEntries(Object.entries(reviewedDuplicates).map(([key, candidates]) => [key, candidates.map((candidate) => candidate.id)]));
+      const reviewedIds = Object.fromEntries(Object.entries(reviewedDuplicates).filter(([, rows]) => rows).map(([key, candidates]) => [key, candidates.map((candidate) => candidate.id)]));
       const payload = await makeBatchPayload(reviewedIds);
       if (payload.batchId !== analysis.batchId) throw new Error('Los datos cambiaron después de la revisión. Analiza de nuevo antes de confirmar.');
       const result = await getCallable('confirmCsvImport')(payload);
       setSavedBatch({ ...result.data, count: result.data.transactionIds?.length || 0, fileName: sourceFile.name });
       setRows([]); setMatrix([]); setAnalysis(null); setReviewedDuplicates({}); setExcludedRows({}); setSourceFile(null); setFileBytes(null);
-      await loadHistory();
+      loadHistory();
     } catch (saveError) { setError(saveError.message || 'No pudimos confirmar el lote. Los datos siguen en pantalla para corregir o reintentar.'); }
     finally { setSaving(false); }
   };
@@ -318,7 +322,7 @@ export default function CsvImport() {
       setNotice(action === 'undo'
         ? `Importación deshecha: ${result.data.count} movimientos retirados del saldo. Su información original permanece en el historial de importación.`
         : `Importación restaurada: ${result.data.count} movimientos repuestos.`);
-      await loadHistory();
+      loadHistory();
     } catch (actionError) { setError(actionError.message || 'No pudimos cambiar el estado del lote. Ningún movimiento se modificó parcialmente.'); }
   };
 
@@ -456,8 +460,9 @@ export default function CsvImport() {
                               {row.errors.map((message) => <p key={message} className="mt-1 text-sm font-semibold text-red-800 dark:text-red-200">Fila {row.sourceRow}: {message}</p>)}
                               {analysisStillCurrent && candidates.length > 0 && <div className="mt-2 rounded-lg border border-amber-300 p-3 text-sm" role="group" aria-label={`Posibles duplicados de la fila ${row.sourceRow}`}>
                                 <p className="font-bold">Posible coincidencia — revisa antes de continuar:</p>
-                                {candidates.map((candidate) => <p key={candidate.id} className="mt-1">{candidate.date} · {formatAmount(candidate.amountMinor, candidate.currency)} · {candidate.label}{candidate.exactExternalId ? ' · mismo identificador externo' : ' · coincidencia aproximada'}</p>)}
-                                <label className="mt-2 flex items-start gap-2 font-medium"><input type="checkbox" checked={Boolean(reviewedDuplicates[row.rowKey])} onChange={(event) => setReviewedDuplicates((prev) => ({ ...prev, [row.rowKey]: event.target.checked ? candidates : undefined }))} className="mt-1 h-4 w-4" />Revisé la coincidencia; deseo incluir esta fila de todos modos.</label>
+                                {candidates.map((candidate) => <p key={candidate.id} className="mt-1">{candidate.date} · {candidate.amountMinor == null ? 'Revisa el importe original' : formatAmount(candidate.amountMinor, candidate.currency)} · {candidate.label}{candidate.exactExternalId ? ' · mismo identificador externo' : ' · coincidencia aproximada'}</p>)}
+                                {overLimit.has(row.rowKey) ? <p role="alert" className="mt-2 font-semibold">Hay más de diez coincidencias. Verifica el historial y excluye la fila o precisa la descripción para continuar.</p> :
+                                <label className="mt-2 flex items-start gap-2 font-medium"><input type="checkbox" checked={Boolean(reviewedDuplicates[row.rowKey])} onChange={(event) => setReviewedDuplicates((prev) => ({ ...prev, [row.rowKey]: event.target.checked ? candidates : undefined }))} className="mt-1 h-4 w-4" />Revisé las coincidencias y deseo incluir esta fila de todos modos.</label>}
                               </div>}
                             </div>
                           </div>
@@ -476,7 +481,7 @@ export default function CsvImport() {
                   </div>
                   <button type="button" onClick={handleConfirm} disabled={!analysisStillCurrent || !analysis?.complete || unreviewedMatches || !canAnalyze || eligibleRows.length === 0} className="min-h-12 w-full rounded-xl bg-emerald-700 px-4 font-bold text-white disabled:opacity-50">{saving ? 'Guardando lote…' : `Confirmar ${eligibleRows.length} movimientos`}</button>
                   {!analysisStillCurrent && <p className="text-center text-xs text-slate-600 dark:text-slate-300">Analiza el lote para revisar posibles coincidencias antes de confirmar.</p>}
-                  {analysisStillCurrent && !analysis.complete && <p role="alert" className="text-center text-sm font-semibold text-red-800 dark:text-red-200">No se puede confirmar: el historial supera el límite de análisis seguro. Reduce el lote o consulta el historial.</p>}
+                  {analysisStillCurrent && !analysis.complete && <p role="alert" className="text-center text-sm font-semibold text-red-800 dark:text-red-200">Hay demasiadas coincidencias para revisar el lote completo. Reduce el lote y vuelve a analizarlo.</p>}
                 </section>
               </>
             )}

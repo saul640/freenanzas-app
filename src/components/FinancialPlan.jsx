@@ -1,12 +1,12 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { collection, doc, onSnapshot, serverTimestamp, updateDoc } from 'firebase/firestore';
+import { doc, serverTimestamp, updateDoc } from 'firebase/firestore';
 import { db } from '../firebase';
 import { useAuth } from '../hooks/useAuth';
-import { useTransactions } from '../hooks/useTransactions';
-import { dayKey, shiftMonth } from '../../functions/calendar';
+import { usePlanData } from '../hooks/usePlanData';
+import { shiftMonth } from '../../functions/calendar';
 import { formatMinorMoney } from '../utils/accounting';
-import { closeMonth, planForCurrency, reviewMonth } from '../utils/planning';
+import { closeMonth, reviewMonth } from '../utils/planning';
 import { parseDopToMinorUnits } from '../utils/money';
 import DebtSimulator from './DebtSimulator';
 import BottomNav from './BottomNav';
@@ -107,26 +107,10 @@ function PeriodReview({transactions,currency,today,saved,save,busy,rows}) {
     </section>;
 }
 function Plan({uid,settings,saved,currency}) {
-    const {transactions,complete,error}=useTransactions(uid,{all:true});
-    const [today,setToday]=useState(()=>dayKey());
-    const [rows,setRows]=useState({});
-    const [problem,setProblem]=useState('');
+    const {transactions,today,rows,plan,failed}=usePlanData(uid,currency,settings);
     const [saving,setSaving]=useState(false);
     const [days,setDays]=useState(30);
-    useEffect(()=>{
-        const timer=setInterval(()=>setToday(dayKey()),60000);
-        const off=['creditCards','recurring','loans','accounts'].map(key=>onSnapshot(collection(db,'users',uid,key),{includeMetadataChanges:true},snapshot=>{
-            setRows(prev=>({...prev,[key]:snapshot.metadata.fromCache || snapshot.metadata.hasPendingWrites ? null : snapshot.docs.map(d=>({...d.data(),id:d.id}))}));
-        },()=>setProblem('No se pudieron verificar los compromisos.')));
-        return ()=>{ clearInterval(timer);off.forEach(f=>f()); };
-    },[uid]);
-    const ready=complete && rows.creditCards && rows.recurring && rows.loans && rows.accounts;
-    const plan=useMemo(()=>{
-        if (!ready) return null;
-        try {return planForCurrency({today,transactions,cards:rows.creditCards,loans:rows.loans,recurring:rows.recurring,settings,currency});}
-        catch {return null;}
-    },[ready,today,transactions,rows,settings,currency]);
-    if(error||problem|| (ready&&!plan))return <p role="alert" className={panel}>Revisa los movimientos y tu conexión. No pudimos verificar todos los importes.</p>;
+    if(failed)return <p role="alert" className={panel}>Revisa los movimientos y tu conexión. No pudimos verificar todos los importes.</p>;
     if (!plan) return <p role="status" className={panel}>Verificando saldos y compromisos con el servidor…</p>;
     const money=value=>formatMinorMoney(value,2,currency);
     const goal=settings.goal||0;

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { summarizeTransactions, getAccountingEffect, formatTransactionMoney, getOperationType, projectPostedTransactions } from './accounting.js';
+import { summarizeTransactions, getAccountingEffect, formatTransactionMoney, getOperationType, projectPostedTransactions, getTransactionStatus, getTransactionSign, movementStatusSuffix } from './accounting.js';
 const tx = (extra = {}) => ({ schemaVersion: 2, operationType: 'expense', status: 'settled', currency: 'DOP', moneyScale: 2, amountMinor: '10', ...extra });
 test('aggregates minor units exactly without converting currencies or legacy unknown money', () => {
     const groups = summarizeTransactions([tx(), tx({ amountMinor: '20' }), tx({ currency: 'USD', amountMinor: '300' }), { type: 'expense', amount: 2.5 }, tx({ amountMinor: '900719925474099300' })]);
@@ -60,4 +60,19 @@ test('all views exclude explicit legacy non-posted states without inferring from
         }
     }
     assert.equal(getAccountingEffect({ type: 'expense', currency: 'DOP', amount: 100, estado: 'pagado' }).expenseMinor, 10000n);
+});
+
+test('Los importes en revisión conservan el estado sin aparentar un nuevo gasto', () => {
+    for (const [row, expected] of [
+        [tx({status:'reversed'}), 'Revertido'],[tx({status:'authorized'}),'Autorizado'],
+        [{type:'income',estado:'Anulada'},'Anulado'],[{type:'expense',estado:'pagado',status:'voided'},'Anulado'],
+        [{type:'expense',estado:'pendiente'},'Pendiente'],[{type:'expense',status:'paid_by_installments'},'Saldado por abonos'],
+    ]) {
+        assert.equal(getTransactionSign(row),'');
+        assert.equal(getTransactionStatus(row),expected);
+        assert.equal(movementStatusSuffix(row),' · '+expected);
+    }
+    assert.equal(getTransactionSign(tx()),'- ');
+    assert.equal(movementStatusSuffix(tx()),'');
+    assert.equal(getTransactionSign({type:'income'}),'+ ');
 });

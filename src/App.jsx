@@ -1,7 +1,7 @@
 import { lazy, Suspense } from 'react';
-import { BrowserRouter as Router, Routes, Route } from 'react-router-dom';
+import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
 import Onboarding from './components/Onboarding';
-import Dashboard from './components/Dashboard';
+const Dashboard = lazy(() => import('./components/Dashboard'));
 const AddTransaction = lazy(() => import('./components/AddTransaction'));
 const QuickAddTransaction = lazy(() => import('./components/QuickAddTransaction'));
 const CsvImport = lazy(() => import('./components/CsvImport'));
@@ -52,6 +52,7 @@ function App() {
               <Route path="/cards" element={<PrivateRoute><CreditCards /></PrivateRoute>} />
               <Route path="/advisor" element={<PrivateRoute><AIAdvisor /></PrivateRoute>} />
               <Route path="/loans" element={<PrivateRoute><Loans /></PrivateRoute>} />
+              <Route path="*" element={<Navigate replace to="/" />} />
             </Routes>
             </Suspense>
           </main>

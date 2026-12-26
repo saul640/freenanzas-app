@@ -5,8 +5,10 @@ import { summarizeTransactions } from '../utils/accounting';
 // Keep one live query per account while switching between the dashboard, plan
 // and complete exports. Never persist a second copy or reuse it after logout.
 const active = new Map();
-const sortTime = tx => tx.date ? Date.parse(tx.date + 'T12:00:00') || 0 : tx.createdAt?.getTime?.() || tx.timestamp?.toMillis?.() || 0;
-const order = (a, b) => sortTime(b) - sortTime(a) || String(a.id).localeCompare(String(b.id));
+// A metadata-only update requires no new sort. On data changes, reuse each
+// unchanged row's sort key instead of parsing its date for every comparison.
+const sortTime = new WeakMap();
+const order = (a, b) => sortTime.get(b) - sortTime.get(a) || String(a.id).localeCompare(String(b.id));
 function drop(uid, feed) {
     if (active.get(uid) !== feed) return;
     active.delete(uid);
@@ -25,7 +27,9 @@ function update(feed, snap) {
     if (!feed.last || !changes || changes.length) {
         const add = doc => {
             const data = doc.data();
-            feed.rows.set(doc.id, { ...data, id: doc.id, createdAt: data.timestamp?.toDate?.() ?? data.createdAt ?? null });
+            const row = { ...data, id: doc.id, createdAt: data.timestamp?.toDate?.() ?? data.createdAt ?? null };
+            sortTime.set(row, row.date ? Date.parse(row.date + 'T12:00:00') || 0 : row.createdAt?.getTime?.() || row.timestamp?.toMillis?.() || 0);
+            feed.rows.set(doc.id, row);
         };
         if (!feed.last || !changes) {
             feed.rows.clear();

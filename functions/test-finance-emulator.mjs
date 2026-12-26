@@ -1,3 +1,4 @@
+import { prepareOverview, buildOverview } from './ledgerOverview.js';
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { initializeApp, deleteApp } from 'firebase-admin/app';
@@ -14,8 +15,17 @@ async function fixture() {
   const uid = randomUUID();
   const user = db.doc('users/' + uid);
   await user.set({ isPro:true });
+  await prepareOverview(db, uid);
   return { uid, user, run: (command, requestId = randomUUID()) => applyFinanceCommand(db, uid, {requestId,command}),
-    rows: async () => (await db.collection('transactions').where('userId','==',uid).get()).docs.map(d=>d.data()) };
+    rows: async () => {
+      const rows = (await db.collection('transactions').where('userId','==',uid).get()).docs.map(d=>d.data());
+      const stored = (await user.collection('ledgerViews').doc('current').get()).data();
+      const expected = buildOverview(rows);
+      assert.equal(stored.count, expected.count);
+      const sort = v => v.balances.sort((a,b) => String(a.currency).localeCompare(String(b.currency)));
+      assert.deepEqual(sort(stored), sort(expected));
+      return rows;
+    } };
 }
 const date = '2026-01-31';
 const buy = {action:'save',type:'expense',category:'Comida',currency:'DOP',date,amountMinor:100000,cardId:'uno'};
@@ -108,9 +118,11 @@ test('Abonos a un vencimiento, saldos revisados y deshacer en orden', async () =
 });
 
 test('El saldo de una promesa se paga una vez por abono, sin contabilizar el documento original', async () => {
-  const {uid,run,rows}=await fixture();
+  const {uid,user,run,rows}=await fixture();
+  await user.collection('ledgerViews').doc('current').delete();
   const sourceId=randomUUID();
   await db.doc('transactions/'+sourceId).set({userId:uid,amount:100,type:'expense',currency:'USD',status:'pendiente',date});
+  await prepareOverview(db, uid);
   const a = {action:'pending',sourceId,currency:'USD',date,amountMinor:2500,expectedDue:10000};
   await run(a); await assert.rejects(run(a));
   const b=await run({...a,amountMinor:7500,expectedDue:7500});

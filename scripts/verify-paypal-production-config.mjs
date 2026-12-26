@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { planLabel } from '../src/lib/planPrices.js';
 import path from 'node:path';
 import process from 'node:process';
 import { parse } from 'dotenv';
@@ -95,17 +96,20 @@ if (legacyAnnual.value && !env.VITE_PAYPAL_PLAN_ID_ANNUAL) {
 
 requireSourceText('src/components/PaywallModal.jsx', [
     'custom_id: `${currentUser.uid}|${billingCycle}`',
-    '$4.99',
-    '$47.90',
+    'priceText(planCents.monthly)',
+    'priceText(planCents.annual)',
     '/refunds-cancellation',
 ]);
 
 requireSourceText('src/components/SubscriptionCard.jsx', [
-    '$4.99 USD / mes',
-    '$47.90 USD / año',
+    'planLabel(planType)',
     'Últimos comprobantes PayPal',
     'Referencia de comprobante copiada.',
 ]);
+
+if (planLabel('annual') !== '$47.88 USD / año' || planLabel('monthly') !== '$4.99 USD / mes') {
+    failures.push('Los precios deben coincidir con el último catálogo de PayPal verificado.');
+}
 
 requireSourceText('functions/index.js', [
     "process.env.PAYPAL_ENV === 'sandbox'",

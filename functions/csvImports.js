@@ -1,3 +1,5 @@
+import { getTransactionMoney, getOperationType } from './ledgerAmounts.js';
+import { syncOverview } from './ledgerOverview.js';
 import { createHash } from 'node:crypto';
 
 const MAX_ROWS = 100;
@@ -92,6 +94,35 @@ export const assertCsvAccountOwnership = async ({ database, uid, accountId }) =>
   return true;
 };
 
+const csvCents = tx => {
+  const money = getTransactionMoney(tx);
+  if (!money) return null;
+  const divisor = 10n ** BigInt(money.scale);
+  const scaled = money.minor * 100n;
+  const value = Number(scaled / divisor);
+  return scaled % divisor || !Number.isSafeInteger(value) ? null : value;
+};
+
+// A possible match must share a date, an external id or an original row
+// fingerprint. Edited dates must not prevent the last two checks.
+async function findCandidates(database, uid, rows, limit, transaction) {
+  const found = new Map();
+  const base = database.collection('transactions').where('userId', '==', uid);
+  for (const [field, key] of [['date', 'date'], ['source.externalId', 'externalId'], ['source.rowFingerprint', 'rowFingerprint']]) {
+    const values = [...new Set(rows.map(row => row[key]).filter(Boolean))];
+    for (let i = 0; i < values.length; i += 30) {
+      const query = base.where(field, 'in', values.slice(i, i + 30)).limit(limit + 1);
+      const result = transaction ? await transaction.get(query) : await query.get();
+      for (const item of result.docs) {
+        if (found.has(item.id)) continue;
+        if (found.size >= limit) return { existing: [...found.values()], complete: false };
+        found.set(item.id, { ...item.data(), id: item.id });
+      }
+    }
+  }
+  return { existing: [...found.values()], complete: true };
+}
+
 const getDuplicateCandidates = (existing, row, accountId, accountLabel = '') => existing.filter((transaction) => {
   const txAccountId = transaction.tarjetaCreditoId || transaction.accountId || '';
   const sameAccount = accountId
@@ -101,23 +132,15 @@ const getDuplicateCandidates = (existing, row, accountId, accountLabel = '') => 
   if (row.externalId && transaction.source?.externalId === row.externalId) return true;
   if (row.rowFingerprint && transaction.source?.rowFingerprint === row.rowFingerprint) return true;
   const date = transaction.date || '';
-  const amountMinor = Number.isSafeInteger(Number(transaction.amountMinor)) && transaction.amountMinor != null
-    ? Number(transaction.amountMinor)
-    : Math.round(Number(transaction.amount || 0) * 100);
-  if (date !== row.date || amountMinor !== row.amountMinor || transaction.type !== row.type) return false;
+  if (date !== row.date || getOperationType(transaction) !== row.type || csvCents(transaction) !== row.amountMinor) return false;
   if ((transaction.currency || 'DOP') !== row.currency) return false;
   const merchant = (transaction.merchant || transaction.note || '').trim().toLowerCase();
   const incoming = (row.merchant || row.note || '').trim().toLowerCase();
   return !merchant || !incoming || merchant === incoming;
-}).slice(0, 10);
+}).slice(0, 11);
 
 export const analyzeCsvImport = async ({ database, uid, rows, accountId = '', accountLabel = '', limit = 5000 }) => {
-  const snapshot = await database.collection('transactions')
-    .where('userId', '==', uid)
-    .limit(limit + 1)
-    .get();
-  const complete = snapshot.size <= limit;
-  const existing = snapshot.docs.slice(0, limit).map((item) => ({ id: item.id, ...item.data() }));
+  const { existing, complete } = await findCandidates(database, uid, rows, limit);
   return {
     complete,
     scanned: existing.length,
@@ -126,12 +149,12 @@ export const analyzeCsvImport = async ({ database, uid, rows, accountId = '', ac
         id: transaction.id,
         date: transaction.date || '',
         currency: transaction.currency || null,
-        amountMinor: Number.isSafeInteger(Number(transaction.amountMinor)) && transaction.amountMinor != null ? Number(transaction.amountMinor) : Math.round(Number(transaction.amount || 0) * 100),
-        type: transaction.type,
+        amountMinor: csvCents(transaction),
+        type: getOperationType(transaction) || 'unknown',
         label: transaction.merchant || transaction.note || transaction.category || 'Movimiento existente',
         exactExternalId: Boolean(row.externalId && transaction.source?.externalId === row.externalId),
       }));
-      return { rowKey: row.rowKey, candidates };
+      return { rowKey: row.rowKey, candidates: candidates.slice(0, 10), tooMany: candidates.length > 10 };
     }),
   };
 };
@@ -157,15 +180,12 @@ export const persistCsvImport = async ({ database, batch, now }) => {
       }
       return { batchId: batch.batchId, transactionIds: saved.transactionIds || [], duplicate: true, status: saved.status };
     }
-    const existingSnapshot = await transaction.get(
-      database.collection('transactions').where('userId', '==', batch.uid).limit(5001),
-    );
-    if (existingSnapshot.size > 5000) {
-      const error = new Error('Hay demasiados movimientos para validar los duplicados en una sola operación. Reduce el archivo o revisa primero el historial.');
+    const { existing, complete } = await findCandidates(database, batch.uid, batch.rows, 5000, transaction);
+    if (!complete) {
+      const error = new Error('Más de 5,000 movimientos comparten fechas o referencias con este lote. Divide el archivo por fechas.');
       error.code = 'failed-precondition';
       throw error;
     }
-    const existing = existingSnapshot.docs.map((doc) => ({ id: doc.id, ...doc.data() }));
     for (const row of batch.rows) {
       const candidates = getDuplicateCandidates(existing, row, batch.accountId, batch.accountLabel);
       const reviewed = batch.reviewedDuplicateIds[row.rowKey] || [];
@@ -182,7 +202,7 @@ export const persistCsvImport = async ({ database, batch, now }) => {
       throw error;
     }
     const originalRows = [];
-    transactionRows.forEach(({ row, transactionId }, index) => {
+    transactionRows.forEach(({ row, transactionId }) => {
       const data = {
         userId: batch.uid,
         type: row.type,
@@ -205,9 +225,10 @@ export const persistCsvImport = async ({ database, batch, now }) => {
         estado: 'contabilizado',
         timestamp: now,
       };
-      transaction.create(transactionRefs[index], data);
       originalRows.push({ ...row, transactionId, transactionData: data });
     });
+    await syncOverview(database, transaction, batch.uid, originalRows.map(row => ({ after: row.transactionData })));
+    originalRows.forEach((row, index) => transaction.create(transactionRefs[index], row.transactionData));
     transaction.create(userBatchRef, {
       userId: batch.uid,
       batchId: batch.batchId,
@@ -252,12 +273,14 @@ export const changeCsvImportStatus = async ({ database, uid, batchId, action, no
       if (snapshots.some((snap) => snap.exists && (snap.data().userId !== uid || snap.data().schemaVersion || snap.data().importBatchId !== batchId))) {
         const error = new Error('Un movimiento del lote cambió de procedencia; no se modificó ningún movimiento.'); error.code = 'failed-precondition'; throw error;
       }
+      await syncOverview(database, transaction, uid, snapshots.filter(s => s.exists).map(s => ({ before: s.data() })));
       snapshots.forEach((snap, index) => { if (snap.exists) transaction.delete(refs[index]); });
       transaction.update(batchRef, { status: 'undone', undoneAt: now });
     } else {
       if (snapshots.some((snap) => snap.exists)) {
         const error = new Error('Algunos movimientos del lote ya existen; no se restauró ninguna fila.'); error.code = 'already-exists'; throw error;
       }
+      await syncOverview(database, transaction, uid, entries.map(row => ({ after: row.transactionData })));
       entries.forEach((entry, index) => transaction.create(refs[index], entry.transactionData));
       transaction.update(batchRef, { status: 'posted', restoredAt: now });
     }

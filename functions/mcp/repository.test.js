@@ -7,7 +7,7 @@ function fixture() {
   const ref = path => ({ id:path.split('/').at(-1), path, collection:name => ref(`${path}/${name}`), doc:id => ref(`${path}/${id}`),
     where(field,op,value) { paths.push({path,field,op,value});return this; }, orderBy() {return this;},startAfter() {return this;},limit() {return this;},
     async get() {return {docs,size:docs.length,data:() => records.get(path)};} });
-  const db = {collection:name => ref(name),async runTransaction(fn) {return fn({get:async r => ({data:() => records.get(r.path)}), create:(r,value) => records.set(r.path,value)});} };
+  const db = {doc:ref,collection:name => ref(name),async runTransaction(fn) {return fn({get:async r => ({data:() => records.get(r.path)}), create:(r,value) => records.set(r.path,value)});} };
   return {repository:financeRepository(db),records,paths,setDocs:values => {docs=values.map(([id,data])=>({id,data:()=>data}));}};
 }
 test('real repository code constrains root transactions to uid and subcollections to own path',async () => {

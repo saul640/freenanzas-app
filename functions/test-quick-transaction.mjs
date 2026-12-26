@@ -46,6 +46,7 @@ const createFakeDatabase = () => {
   let queue = Promise.resolve();
   return {
     documents,
+    doc: (key) => ({ key }),
     collection: (name) => ({ doc: (id) => ({ key: `${name}/${id}` }) }),
     runTransaction: (callback) => {
       const operation = queue.then(() => callback({

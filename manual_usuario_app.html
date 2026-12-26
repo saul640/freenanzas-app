@@ -118,7 +118,7 @@
     .privacy-state-copy { display: block; font-size: 13px; line-height: 1.4; }
     .privacy-limit { margin-top: 12px !important; font-size: 13px; }
 
-    @media (max-width: 620px) {
+    @media screen and (max-width: 620px) {
       body { padding: 0; font-size: 16px; }
       .document-container { border-radius: 0; padding: 20px 16px 32px; box-shadow: none; }
       .guide-toolbar { margin: -20px -16px 20px; padding: 12px 16px; }
@@ -458,17 +458,65 @@
       color: var(--primary-teal);
     }
 
+    @media screen and (max-width: 620px) {
+      .document-container { padding: 20px 16px 32px; border-radius: 0; box-shadow: none; }
+      .feature-image-container { flex-basis: 100%; }
+      .guide-toolbar { position: static; }
+      .phone-mockup { max-width: 100%; }
+      html { scroll-padding-top: 8px; }
+      [id] { scroll-margin-top: 8px; }
+      p, li, td, .breadcrumbs, a { overflow-wrap: anywhere; }
+    }
     @media print {
+      body { padding: 0; background: white; line-height: 1.42; font-size: 14px; }
+      .document-container { padding: 0; box-shadow: none; border-radius: 0; }
       .guide-hero { padding: 0; }
+      h2 { margin: 15px 0 11px; }
+      h3 { margin: 12px 0 8px; font-size: 17px; }
+      ul, ol { margin: 10px 0; }
+      p, li { margin-bottom: 8px; }
+      [id="10-faq"], [id="12-glosario"], [id="8-flujos-paso-a-paso"] > .page-break { break-after: auto; page-break-after: auto; }
+      .guide-hero .journey-grid { display: none; }
+      .guide-hero .quick-grid { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); }
+      .guide-hero .quick-card span { line-height: 1.25; }
+      .privacy-states { grid-template-columns: 1fr; gap: 6px; }
+      .privacy-advice { padding: 12px; }
+      .privacy-state { padding: 6px; }
+      .privacy-state-icon { width: 36px; height: 36px; flex-basis: 36px; }
+      table { margin: 10px 0; }
+      th, td { padding: 9px; }
+      .doc-footer { margin-top: 8px; padding: 6px 0; }
+      [id="12-glosario"] ul, [id="13-soporte"] ul, [id="14-anexos"] ul { margin: 6px 0; }
+      [id="12-glosario"] li, [id="13-soporte"] li, [id="14-anexos"] li { margin-bottom: 6px; }
+      [id="7-funcionalidades"] .no-break { break-inside: auto; page-break-inside: auto; }
+      [id="7-funcionalidades"] h3 { break-after: avoid; }
+      [id="7-funcionalidades"] li, [id="7-funcionalidades"] p { break-inside: avoid; }
+      .task-summary { padding: 8px 12px; }
+      .welcome-section { padding: 14px 18px; margin-bottom: 16px; }
+      .accent-block { margin: 10px 0; }
+
       .guide-hero h1 { font-size: 24px; margin-bottom: 4px; }
       .guide-hero h2 { margin: 14px 0 6px; font-size: 20px; }
-      .guide-hero .quick-grid { grid-template-columns: 1fr 1fr; gap: 7px; }
-      .guide-hero .quick-card, .guide-hero .journey-card { padding: 9px 11px; margin: 0; border-radius: 9px; }
+      .guide-hero .quick-grid { gap: 5px; }
+      .guide-hero .quick-card, .guide-hero .journey-card { padding: 6px 10px; margin: 0; border-radius: 9px; }
       .guide-hero a span, .guide-hero a strong { font-size: 13px; line-height: 1.3; }
       .guide-hero .start-steps li, .guide-hero p { margin: 0 0 6px; }
-      .guide-hero .callout { padding: 7px 10px; margin-top: 8px; }
+      .guide-hero .callout { padding: 6px 10px; margin-top: 6px; font-size: 13px; }
       h2, h3 { break-after: avoid; }
       .phone-mockup { width: 202px; border-radius: 30px; }
+      .feature-row { gap: 18px; margin-bottom: 12px; }
+      .feature-image-container { flex-basis: 202px; }
+      .feature-text { flex-basis: 315px; }
+      .feature-text table { font-size: 13px; }
+      .feature-text th, .feature-text td { padding: 10px; }
+      .feature-text td:first-child { white-space: nowrap; }
+      .document-container ol, .document-container ul { padding-left: 21px; }
+      .document-container li { font-size: 14px; }
+      li::marker { color: #155e50; font-weight: 700; }
+      [id="5-pantalla-principal"] .feature-text { font-size: 14px; line-height: 1.45; }
+      .guide-hero { max-width: 100%; }
+      .quick-card::after { content: none !important; }
+      .guide-toolbar { display: none !important; }
       #plan-guia { font-size: 14px; line-height: 1.45; }
       #plan-guia li, #plan-guia p { margin-bottom: 9px; }
       #plan-guia h2 { margin: 10px 0; }
@@ -506,7 +554,7 @@
     <p>Selecciona una tarea para ir directamente a sus instrucciones.</p>
     <div class="quick-grid">
       <a class="quick-card" href="#4-inicio-registro"><strong>Iniciar sesión o crear cuenta</strong><span>Acceso con Google o correo.</span></a>
-      <a class="quick-card" href="#5-pantalla-principal"><strong>Entender Inicio</strong><span>Consultar disponible, ahorros y accesos.</span></a>
+      <a class="quick-card" href="#5-pantalla-principal"><strong>Entender Inicio</strong><span>Consultar el neto, los ahorros y las herramientas.</span></a>
       <a class="quick-card" href="#registro-movimientos"><strong>Registrar ingreso o gasto</strong><span>Usar el formulario rápido y guardar el movimiento.</span></a>
       <a class="quick-card" href="#importar-csv"><strong>Importar movimientos CSV</strong><span>Elegir archivo, revisar filas y confirmar el lote.</span></a>
       <a class="quick-card" href="#movimientos-historial"><strong>Consultar movimientos y exportar</strong><span>Ver el historial, filtrar o exportar un informe.</span></a>
@@ -523,7 +571,7 @@
       <a class="quick-card" href="#11-solucion-problemas"><strong>Resolver un problema</strong><span>Seguir pasos para recuperar el acceso o corregir un error.</span></a>
       <a class="quick-card" href="#13-soporte"><strong>Contactar soporte</strong><span>Consultar el canal de ayuda que muestra la app.</span></a>
     </div>
-    <p class="callout callout-note">Las capturas son ilustrativas. Algunas pantallas pueden variar según la versión de la app.</p>
+    <p class="callout callout-note">Las capturas usan una cuenta de demostración. Los importes son ficticios. Verás las opciones disponibles para tu plan.</p>
   </section>
 
   <!-- 1. INTRODUCCIÓN -->
@@ -531,13 +579,8 @@
       <nav class="breadcrumbs" aria-label="Ruta actual"><a href="#consulta">Consulta rápida</a> › Introducción</nav>
       <h2>1. Introducción</h2>
     <div class="welcome-section">
-      <p>¡Hola! Te damos la más cálida bienvenida a <strong>Freenanzas APP</strong>, tu nuevo planificador financiero personal. Sabemos que gestionar el dinero puede parecer complicado. Por eso hemos diseñado una aplicación <strong>amigable, simple y optimista</strong> para ayudarte a tomar el control de tus finanzas personales sin estrés.</p>
-      
-      <p>Bajo la regla del <strong>ahorro conductual</strong> y con el apoyo de nuestra <strong>Inteligencia Artificial (IA)</strong>, Freenanzas te ayuda a entender exactamente a dónde va tu dinero y te enseña a crear hábitos de ahorro sólidos en tu moneda local (RD$).</p>
-      
-      <div class="accent-block">
-        "Un presupuesto no limita tu libertad; te da la libertad de gastar de forma inteligente y segura."
-      </div>
+      <p>Con Freenanzas puedes registrar gastos e ingresos, preparar el presupuesto del mes y revisar tus compromisos en pesos dominicanos (DOP) o dólares estadounidenses (USD).</p>
+      <div class="accent-block">Para saber cuánto te queda después de cubrir pagos y separar ahorros, abre <a href="#plan-financiero">Mi plan financiero</a> y confirma tu efectivo.</div>
     </div>
   </div>
 
@@ -545,7 +588,7 @@
   <div class="no-break" id="2-requisitos">
     <nav class="breadcrumbs" aria-label="Ruta actual"><a href="#consulta">Consulta rápida</a> › Requisitos</nav>
     <h2>2. Requisitos para usar la aplicación</h2>
-    <p>Para garantizar el correcto funcionamiento de Freenanzas APP en tu dispositivo móvil o computadora, asegúrate de cumplir con los siguientes requisitos:</p>
+    <p>Puedes usar Freenanzas en el móvil o en el ordenador con lo siguiente.</p>
     <ul>
       <li><strong>Navegador Web:</strong> Google Chrome, Apple Safari, Mozilla Firefox o Microsoft Edge actualizados a su última versión estable.</li>
       <li><strong>Conexión a Internet:</strong> Conexión móvil activa de datos (3G/4G/5G) o Wi-Fi estable para realizar consultas y procesar recibos.</li>
@@ -560,13 +603,13 @@
     <h2>3. Primer acceso</h2>
     <div class="feature-row">
       <div class="feature-text">
-        <p>Al abrir la aplicación por primera vez, verás el asistente de inducción u <strong>onboarding</strong>. Este te guiará en tres simples diapositivas sobre los tres pilares de Freenanzas:</p>
+        <p>La bienvenida explica cómo empezar en tres pasos.</p>
         <ol>
-          <li><strong>El dinero bajo control:</strong> Qué es el balance disponible y cómo te ayuda a gastar con tranquilidad.</li>
-          <li><strong>Presupuestos:</strong> La introducción presenta la regla 50/30/20 como referencia.</li>
-          <li><strong>Ahorro:</strong> La tercera pantalla presenta el ahorro como una meta personal.</li>
+          <li>Registra ingresos y gastos en pesos o en dólares. Revisa cada moneda por separado.</li>
+          <li>Define límites en el presupuesto mensual para recibir avisos de consumo.</li>
+          <li>En Mi plan financiero reserva ahorros y revisa los próximos 90 días.</li>
         </ol>
-        <p>Desliza lateralmente para navegar por las pantallas de bienvenida hasta llegar al botón final <strong>"Comenzar"</strong>.</p>
+        <p>Desliza la pantalla o pulsa <strong>Continuar</strong> hasta ver <strong>Comenzar</strong>. Puedes elegir <strong>Omitir</strong> para ir al acceso.</p>
       </div>
       <div class="feature-image-container">
         <div class="phone-mockup">
@@ -609,12 +652,12 @@
     <h2>5. Pantalla principal</h2>
     <div class="feature-row">
       <div class="feature-text">
-        <p>El Dashboard principal es el corazón de la aplicación. Te presenta un resumen visual simple de tus finanzas para reducir el estrés del control financiero:</p>
+        <p>Elige la moneda del resumen. Si un movimiento antiguo carece de moneda, se muestra por separado.</p>
         <ul>
-          <li><strong>Neto registrado</strong> muestra los ingresos menos gastos y ahorro registrados en la moneda elegida. El saldo del banco y los compromisos pendientes se revisan en <a href="#plan-financiero">Mi plan financiero</a>.</li>
+          <li><strong>Neto registrado</strong> muestra ingresos menos gastos y ahorro. Confirma el efectivo y los próximos pagos en <a href="#plan-financiero">Mi plan financiero</a>.</li>
           <li><strong>Mis Ahorros</strong> muestra el importe que has registrado como ahorro. Freenanzas no transfiere dinero entre bancos.</li>
           <li>El icono del ojo en ambas tarjetas controla la visibilidad de los importes de Inicio.</li>
-          <li><strong>Insight de IA:</strong> Mensajes cortos y motivadores que aparecen en una tarjeta superior, dándote consejos prácticos basados en tus hábitos de la semana.</li>
+          <li><strong>Consejo del día</strong> ofrece una sugerencia general. Abre el Asesor IA para analizar tu consumo.</li>
         </ul>
         <aside class="privacy-advice" aria-label="Consejo de privacidad del Dashboard">
           <p><strong>Privacidad:</strong> pulsa el control de ojo para ocultar las cifras principales del Dashboard. Vuelve a pulsarlo para mostrarlas.</p>
@@ -631,6 +674,9 @@
           <p class="privacy-limit">El control oculta importes, notas de los últimos movimientos y el consejo del día en Inicio. Si abres el detalle o cambias de pantalla, los datos vuelven a estar visibles. Cierra la sesión antes de compartir el dispositivo.</p>
         </aside>
       </div>
+      <div class="feature-image-container">
+        <div class="phone-mockup"><img src="../docs/images/03-inicio-dashboard.png" alt="Neto en DOP y accesos en Inicio" /></div>
+      </div>
     </div>
   </div>
 
@@ -645,41 +691,39 @@
         </div>
       </div>
       <div class="feature-text">
-        <p>La barra inferior o dock te permite moverte entre los módulos principales de Freenanzas:</p>
+        <p>La barra de navegación ofrece seis accesos.</p>
         
         <table>
           <thead>
             <tr>
-              <th>Icono</th>
               <th>Módulo</th>
               <th>Propósito</th>
             </tr>
           </thead>
           <tbody>
             <tr>
-              <td><strong>home</strong></td>
-              <td>INICIO</td>
-              <td>Ver tu dinero disponible, ahorros y consejos diarios de la IA.</td>
+              <td><strong>Inicio</strong></td>
+              <td>Ver movimientos, ahorros y accesos a las herramientas.</td>
             </tr>
             <tr>
-              <td><strong>pie_chart</strong></td>
-              <td>ANÁLISIS</td>
+              <td><strong>Análisis</strong></td>
               <td>Consultar ingresos, gastos y categorías.</td>
             </tr>
             <tr>
-              <td><strong>Registrar</strong></td>
-              <td>REGISTRO</td>
-              <td>Abre el formulario rápido para registrar un ingreso o gasto.</td>
+              <td><strong>Registro (+)</strong></td>
+              <td>Registrar un ingreso o un gasto desde el botón central.</td>
             </tr>
             <tr>
-              <td><strong>account_balance</strong></td>
-              <td>CARTERA</td>
-              <td>Historial de transacciones y búsquedas con filtros rápidos.</td>
+              <td><strong>Cartera</strong></td>
+              <td>Abrir movimientos, consultar su estado y exportar el informe.</td>
             </tr>
             <tr>
-              <td><strong>person</strong></td>
-              <td>PERFIL</td>
-              <td>Administrar tarjetas, deudas, alertas y solicitar soporte.</td>
+              <td><strong>Perfil</strong></td>
+              <td>Revisar la suscripción, las conexiones y la seguridad de la cuenta.</td>
+            </tr>
+            <tr>
+              <td><strong>Ayuda</strong></td>
+              <td>Consultar la sección de la guía que corresponde a la pantalla abierta.</td>
             </tr>
           </tbody>
         </table>
@@ -695,10 +739,10 @@
       <h3 id="registro-movimientos">7.1. Registrar ingresos y gastos</h3>
       <p class="task-summary"><strong>Qué permite:</strong> guardar un movimiento manual en tu historial. <strong>Necesitas:</strong> haber iniciado sesión y conocer el importe y la fecha.</p>
       <ol>
-        <li>En Inicio, elige <strong>Ingresos</strong> o <strong>Gastos</strong>, o abre el botón flotante para registrar.</li>
+        <li>En Inicio elige <strong>Registrar movimiento</strong> o pulsa el signo más de la barra inferior.</li>
         <li>En «Registrar movimiento», confirma el tipo, selecciona DOP o USD, escribe el importe con centavos y revisa la fecha.</li>
         <li>Elige una categoría o «Sin clasificar». Abre «Más detalles» solo si deseas añadir nota, comercio o comprobante.</li>
-        <li>Pulsa <strong>Guardar</strong> y espera la confirmación. Luego puedes elegir «Registrar otro».</li>
+        <li>Pulsa <strong>Guardar movimiento</strong> y espera la confirmación. Luego puedes elegir «Registrar otro».</li>
       </ol>
       <p><strong>Resultado:</strong> el movimiento aparece en «Movimientos» y actualiza los totales correspondientes. «Sin clasificar» no cambia el importe.</p>
       <p><strong>Si no se guarda:</strong> conserva el formulario, comprueba la conexión e intenta de nuevo. Mientras aparece «Guardando», espera antes de pulsar otra vez.</p>
@@ -709,13 +753,13 @@
       <h3 id="importar-csv">7.2. Importar movimientos desde CSV</h3>
       <p class="task-summary"><strong>Qué permite:</strong> revisar un archivo de movimientos y confirmar las filas seleccionadas. <strong>Necesitas:</strong> un CSV de hasta 5 MB y 100 filas, y una cuenta iniciada.</p>
       <ol>
-        <li>Abre <strong>Movimientos</strong> y elige <strong>Importar CSV</strong>.</li>
+        <li>En Inicio pulsa <strong>Importar movimientos desde CSV</strong>. También puedes hacerlo desde Cartera.</li>
         <li>Selecciona la fuente o tarjeta, el archivo y los formatos de fecha y decimal. Revisa el separador y el mapeo de columnas.</li>
         <li>Corrige las filas con errores. La vista previa muestra importes, errores, totales y coincidencias posibles.</li>
         <li>Marca explícitamente las filas que deseas incorporar. Revisa las exclusiones y el total antes de confirmar.</li>
         <li>Confirma el lote y espera el resultado. Desde el historial del lote puedes deshacer o restaurar la importación.</li>
       </ol>
-      <p><strong>Resultado:</strong> cada fila confirmada queda en el historial de movimientos con referencia a su lote. La importación admite DOP; no convierte otras monedas.</p>
+      <p>La importación admite DOP y USD sin conversión. Cada fila confirmada queda vinculada a su lote.</p>
       <p><strong>Si aparecen posibles duplicados:</strong> compara fecha, importe, comercio y fuente. La app propone coincidencias, pero tú decides qué fila incluir. No excluyas una compra legítima solo porque se parece a otra.</p>
       <p>Revisa la moneda de cada fila. Si el símbolo del importe contradice la columna de moneda, corrige el archivo antes de confirmar. El detalle de gastos permite exportar el periodo completo en PDF y Excel con importes separados por moneda.</p>
       <p><strong>Foto o voz:</strong> en Importar CSV puedes probar estas opciones voluntarias. Hoy son simulaciones que abren el registro manual; no ejecutan OCR ni transcriben audio.</p>
@@ -724,29 +768,29 @@
 
     <div class="no-break">
       <h3 id="movimientos-historial">7.3. Consultar movimientos y exportar</h3>
-      <p>Abre <strong>Movimientos</strong> para revisar el historial. Usa los filtros para acotar el periodo, tipo, categoría o importe; abre un registro para ver su detalle. Elige <strong>Exportar</strong> para definir los filtros del informe.</p>
-      <p><strong>Resultado:</strong> ves los movimientos incluidos en el periodo seleccionado. Comprueba los filtros antes de comparar totales o descargar el archivo.</p>
+      <p>En <strong>Cartera</strong> puedes abrir el detalle de cada operación. Elige <strong>Exportar</strong> para definir el periodo y los filtros del informe. Los pagos anulados conservan su importe original y su estado en el historial.</p>
+      <p>El PDF y el Excel incluyen todos los movimientos filtrados, aunque hayas visto solo la primera página. Revisa el neto de cada moneda y el estado de los movimientos.</p>
       <p><a href="#importar-csv">Importar CSV</a> · <a href="#consulta">Volver a Consulta rápida</a></p>
     </div>
 
     <div class="no-break">
       <h3 id="filtro-ia">7.4. Filtro IA Preventivo</h3>
-      <p>En Inicio, abre <strong>Filtro IA</strong> dentro de Herramientas Financieras. Escribe qué quieres comprar y su precio, y pulsa <strong>Analizar Compra</strong>. El análisis local está disponible; las respuestas avanzadas dependen del plan. Lee la recomendación como apoyo y comprueba tus cifras antes de decidir.</p>
+      <p>En Inicio abre <strong>Filtro IA</strong>. Selecciona DOP o USD, indica el precio y pulsa <strong>Analizar compra</strong>. Se simula un pago al contado sin guardar nada. El efectivo descuenta la reserva, los pagos de los próximos 30 días y los vencimientos anteriores del mes por revisar. El límite restante se calcula aparte.</p>
       <ul>
-        <li><span class="badge badge-teal">Verde 🟢</span> El importe parece caber en los datos registrados. Revisa también los pagos que falten.</li>
-        <li><span class="badge badge-gold">Amarillo 🟡</span> Piénsalo dos veces. El gasto afectará levemente tus metas.</li>
-        <li><span class="badge badge-pink">Rojo 🔴</span> Alerta. El gasto pone en riesgo el dinero para tus servicios fijos.</li>
+        <li><span class="badge badge-teal">Verde</span> El importe cabe en ambos márgenes según los datos confirmados.</li>
+        <li><span class="badge badge-gold">Amarillo</span> Verifica si falta el límite o el efectivo confirmado, si queda un margen en cero o si hay avisos del plan.</li>
+        <li><span class="badge badge-pink">Rojo</span> La compra supera el efectivo estimado o el límite de gasto mensual.</li>
       </ul>
     </div>
 
     <div class="no-break">
       <h3 id="presupuestos-metas">7.5. Presupuestos y metas</h3>
-      <p>En <strong>Análisis</strong> y <strong>Presupuesto Mensual</strong> puedes revisar movimientos, límites y ahorro recomendado del periodo. Abre cada sección para editar sus valores y comprueba el periodo antes de comparar importes. La regla 50/30/20 aparece en la bienvenida; la app no aplica una distribución idéntica a todas las cuentas.</p>
+      <p>En <strong>Presupuesto Mensual</strong> selecciona la moneda y el mes. Toca el lápiz para fijar límites generales y por categoría. Los avisos indican si el consumo se acerca al límite, lo supera o podría superarlo al cierre. El límite de gasto se compara con el consumo contabilizado. Consulta el efectivo y las reservas en Mi plan financiero.</p>
     </div>
 
     <div class="no-break">
       <h3 id="tarjetas-credito">7.6. Gestión de tarjetas de crédito</h3>
-      <p>Abre <strong>Tarjetas de Crédito</strong> para agregar, editar y revisar una tarjeta. Una compra aumenta el gasto y la deuda. El abono reduce el efectivo y la deuda. Por ejemplo, una compra de RD$800 y su pago completo suman RD$800 de consumo. Verifica aparte los intereses y las comisiones.</p>
+      <p>En <strong>Tarjetas</strong> completa la tasa anual y el mínimo de cada moneda. Si tu tarjeta ya estaba guardada, revisa la tasa en USD. Una tasa ausente queda pendiente de confirmar. Una compra de RD$800 y su pago completo suman RD$800 de consumo. El abono reduce efectivo y deuda. Verifica los intereses y comisiones.</p>
     </div>
 
     <div class="no-break">
@@ -762,7 +806,9 @@
     <div class="no-break">
       <h3 id="asesor-ia">7.9. Asesor IA</h3>
       <p>La prueba incluye hasta 15 solicitudes diarias a la nube y PRO hasta 50, con un máximo de seis por minuto y dos consejos diarios incluidos en ese total. El día se renueva a medianoche UTC. Las solicitudes que llegan al proveedor cuentan aunque falle la respuesta.</p>
-      <p>En <strong>Asesor IA</strong> puedes solicitar análisis de gastos y planes para saldar deudas disponibles en tu cuenta. Revisa los datos y el aviso financiero antes de tomar decisiones. La app no sustituye asesoría profesional.</p>
+      <p>En <strong>Asesor IA</strong> selecciona la moneda. El cierre estimado usa lo que gastaste a partir de esta fecha en meses anteriores o el ritmo del mes actual. Si faltan datos se indica que la muestra es insuficiente.</p>
+      <p>Para comparar avalancha y bola de nieve, confirma tasas y mínimos. Añade un pago extra mensual para ver la diferencia de plazo e intereses frente al mismo plan sin ese extra. Las cifras se calculan en tu dispositivo.</p>
+      <p>La explicación opcional de compras, deudas o consumo envía a Gemini porcentajes o comparaciones sin nombres, notas ni importes. Si el proveedor falla, la app ofrece una explicación local. Contrasta las estimaciones con tus documentos antes de decidir.</p>
     </div>
   </div>
 
@@ -819,10 +865,10 @@
     <div class="page-break no-break">
       <h3 id="pasos-registro">Flujo C: Registro de movimiento</h3>
       <ol>
-        <li>En Inicio, elige <strong>Gastos</strong> o <strong>Ingresos</strong>, o pulsa el botón central para abrir «Registrar movimiento».</li>
+        <li>En Inicio pulsa <strong>Registrar movimiento</strong> o usa el signo más de la barra inferior.</li>
         <li>Completa tipo, importe, fecha y categoría.</li>
         <li>En «Más detalles» puedes añadir una nota, comercio o comprobante opcional.</li>
-        <li>Pulsa <strong>Guardar</strong> y espera la confirmación.</li>
+        <li>Pulsa <strong>Guardar movimiento</strong> y espera la confirmación.</li>
       </ol>
       <p>El botón central abre el registro manual. Para evaluar una compra, usa «Filtro IA» en las herramientas de Inicio.</p>
       <div style="text-align: center; margin: 15px 0;">
@@ -835,7 +881,7 @@
     <div class="no-break">
       <h3 id="escaneo-recibo">Escanear un recibo en el formulario detallado (PRO)</h3>
       <ol>
-        <li>Desde Inicio, abre la herramienta <strong>Filtro IA</strong>; el formulario detallado incluye el control <strong>Escanear</strong>.</li>
+        <li>En Inicio abre <strong>Filtro IA</strong>. Cierra el filtro con la X y pulsa <strong>Escanear</strong> en el formulario detallado.</li>
         <li>En una cuenta PRO, selecciona o toma una imagen del recibo. La app intenta extraer el importe, fecha y datos disponibles.</li>
         <li>Revisa y corrige los campos, incluida la categoría, antes de guardar el movimiento.</li>
       </ol>
@@ -847,8 +893,8 @@
       <h3>Flujo D: Evaluar una compra con Filtro IA</h3>
       <ol>
         <li>En Inicio, selecciona la herramienta <strong>Filtro IA</strong>.</li>
-        <li>Escribe qué quieres comprar y cuánto cuesta en RD$.</li>
-        <li>Pulsa <strong>Analizar Compra</strong> y revisa el resultado.</li>
+        <li>Comprueba la moneda elegida en Inicio. Puedes cambiar entre DOP y USD en el filtro. Escribe el precio sin separadores de miles.</li>
+        <li>Pulsa <strong>Analizar compra</strong> y revisa ambos márgenes. Si lo deseas, toca <strong>Explicar con IA</strong>.</li>
       </ol>
       <div style="text-align: center; margin: 15px 0;">
         <div class="phone-mockup" style="margin: 0 auto;">
@@ -871,7 +917,7 @@
       <ol>
         <li>Selecciona la pestaña <strong>PERFIL</strong> en el dock inferior.</li>
         <li>Desplázate hasta el final de las opciones.</li>
-        <li>Presiona el botón rojo <strong>"Cerrar Sesión"</strong>. Volverás a la pantalla de bienvenida de la aplicación.</li>
+        <li>Pulsa <strong>Cerrar Sesión</strong>. Comprueba que vuelves a la pantalla de acceso.</li>
       </ol>
     </div>
   </div>
@@ -883,7 +929,8 @@
     <p>Para personalizar Freenanzas a tu medida, la sección de <strong>Perfil</strong> te permite ajustar lo siguiente:</p>
     <ul>
       <li><strong>Perfil y seguridad:</strong> Revisa la información de tu cuenta, opciones de seguridad, ayuda y enlaces legales.</li>
-      <li>En <strong>Mi suscripción</strong> puedes pausar o reanudar la renovación. Para eliminar tu cuenta, inicia sesión de nuevo si se solicita. Cuando hay una suscripción vinculada, el borrado solo continúa tras confirmar su cancelación o vencimiento en PayPal.</li>
+      <li>En <strong>Mi suscripción</strong> revisa el ciclo, el estado y la fecha que corresponda. El plan mensual cuesta USD 4.99 y el anual USD 47.88. Confirma los datos en PayPal antes de aceptar. Si ya autorizaste un pago, verifica su estado antes de reintentar.</li>
+      <li>Si tu acceso venció, abre <strong>Mi perfil y suscripción</strong> o cierra sesión. Según el estado de la suscripción puedes pausar o reanudar la renovación. La eliminación de la cuenta requiere confirmar el cierre o vencimiento de una suscripción vinculada.</li>
       <li><strong>Información legal:</strong> Consulta los términos de uso, políticas de datos y las notas de descargo de responsabilidad sobre consejos financieros de Inteligencia Artificial.</li>
     </ul>
     <div style="text-align: center; margin: 15px 0;">
@@ -916,7 +963,7 @@
         </tr>
         <tr>
           <td><strong>¿El Filtro IA sustituye a un asesor financiero humano certificado?</strong></td>
-          <td>No. Las recomendaciones del Filtro y Asesor IA son análisis basados en la economía conductual para mitigar compras impulsivas. Revisa los avisos legales en Perfil.</td>
+          <td>No. El filtro y el asesor comparan tus registros con los límites y compromisos que indicaste. Las estimaciones pueden cambiar si faltan datos.</td>
         </tr>
       </tbody>
     </table>
@@ -947,7 +994,7 @@
   <div class="page-break no-break" id="12-glosario">
     <nav class="breadcrumbs" aria-label="Ruta actual"><a href="#consulta">Consulta rápida</a> › Glosario</nav>
     <h2>12. Glosario</h2>
-    <p>Para facilitar tu comprensión de los términos utilizados en Freenanzas, a continuación detallamos sus definiciones:</p>
+    <p>Estos términos aparecen en Inicio y en los informes.</p>
     <ul>
       <li><strong>Neto registrado</strong> es la diferencia entre ingresos y egresos contabilizados, incluido el ahorro. El dinero libre previsto se calcula por separado en el plan.</li>
       <li><strong>Mis Ahorros</strong> reúne movimientos registrados en categorías de ahorro. Comprueba el saldo real antes de reservar dinero.</li>
@@ -966,7 +1013,7 @@
     <ul>
       <li><strong>Correo Electrónico Oficial:</strong> <a href="mailto:saul640@gmail.com" style="color:var(--primary-teal-dark); font-weight:600; text-decoration:none;">saul640@gmail.com</a></li>
       <li><strong>Horario de Atención:</strong> Lunes a Viernes de 8:00 AM a 6:00 PM (GMT-4, Hora de República Dominicana).</li>
-      <li><strong>Información a incluir en tu reporte:</strong> Tu nombre completo, correo registrado en la aplicación, modelo de celular y una descripción detallada del error con capturas de pantalla adjuntas.</li>
+      <li>Indica el dispositivo, la pantalla y los pasos para reproducir el problema. Oculta los datos personales y financieros en las capturas. Nunca envíes contraseñas, códigos de acceso ni comprobantes completos.</li>
     </ul>
   </div>
 
@@ -974,18 +1021,17 @@
   <div class="no-break" id="14-anexos">
     <nav class="breadcrumbs" aria-label="Ruta actual"><a href="#consulta">Consulta rápida</a> › Anexos</nav>
     <h2>14. Anexos</h2>
-    <p>Información técnica sobre el análisis de documentación y la versión de Freenanzas APP:</p>
+    <p>Encontrarás la versión actual en <a href="https://freenanzas-app.web.app/guia/">la guía en línea</a>.</p>
     <ul>
-      <li><strong>Fuente vigente:</strong> esta guía web; el archivo HTML fuente se mantiene en el repositorio como <code>manual_usuario_app.html</code>.</li>
-      <li><strong>Archivos anteriores:</strong> las copias Markdown y PDF existentes se conservan como versiones históricas y no se presentan como vigentes.</li>
-      <li><strong>Limitaciones de Análisis:</strong> El análisis de las integraciones de pasarelas de pago de PayPal se realizó utilizando credenciales y planes Sandbox según la configuración del entorno local. Para producción real, se debe validar el Runbook y la Checklist de pagos del repositorio.</li>
+      <li>La versión web incluye enlaces a cada módulo. Desde Ayuda puedes volver a la sección de la pantalla que estás usando.</li>
+      <li>Para consultar la guía sin conexión, descarga el PDF desde la barra superior y guárdalo en tu dispositivo.</li>
+      <li>Si la web muestra un aviso de datos pendientes de confirmación, recupera la conexión y actualiza la página antes de comparar saldos o intentar un pago.</li>
     </ul>
   </div>
 
   <!-- DOC FOOTER -->
   <div class="doc-footer">
-    Guía de Usuario Freenanzas APP © 2026. Todos los derechos reservados.<br />
-    <em>¡Empieza a construir tu libertad financiera paso a paso con Freenanzas!</em> 🐷🌱✨
+    Freenanzas · Guía de usuario · Diciembre de 2026
   </div>
 
 </div>

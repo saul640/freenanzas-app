@@ -1,5 +1,4 @@
 import {
-  addDoc,
   collection,
   doc,
   getDoc,
@@ -16,8 +15,7 @@ import {
 } from 'firebase/firestore'
 import { watchLedger } from './ledgerFeed'
 import { db } from '../firebase'
-import { DEFAULT_BUDGETS, getCategoryById } from '../data/categories'
-import { getMonthKey, localDateKey } from '../utils/date'
+import { DEFAULT_BUDGETS } from '../data/categories'
 import { getTrialEndsAt } from '../utils/trial'
 
 export const ensureUserProfile = async (user) => {
@@ -50,23 +48,6 @@ export const subscribeUserProfile = (userId, onData, onError) => {
     (snapshot) => onData(snapshot.exists() ? snapshot.data() : null),
     onError,
   )
-}
-
-export const addTransaction = async ({ userId, type, amount, categoryId }) => {
-  const now = new Date()
-  const category = getCategoryById(categoryId)
-
-  return addDoc(collection(db, 'transactions'), {
-    userId,
-    type,
-    amount,
-    currency: 'DOP',
-    categoryId,
-    categoryLabel: category?.label ?? 'Sin categoria',
-    date: localDateKey(now),
-    monthKey: getMonthKey(now),
-    timestamp: serverTimestamp(),
-  })
 }
 
 export const subscribeTransactions = (userId, onData, onError, limitCount = 20) => {

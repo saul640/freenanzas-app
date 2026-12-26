@@ -1,3 +1,4 @@
+import { prepareOverview } from './ledgerOverview.js';
 import { needsVerification, isLegacyAccount } from './access.js';
 import { reserveAI, recordAIUsage } from './aiUsage.js';
 import { persistSubscription, processOnce, endBeforeDeletion, planFor, terminal } from './billing.js';
@@ -771,4 +772,13 @@ export const saveFinanceMovement = onCall({
 }, async request => {
     if (!request.auth) throw new HttpsError('unauthenticated', 'Inicia sesión para continuar.');
     return applyFinanceCommand(getFirestore(), request.auth.uid, request.data);
+});
+
+// The caller cannot choose a different owner or force repeated rebuilds.
+export const prepareLedgerOverview = onCall({
+    region: 'us-central1', cors: ALLOWED_CORS_ORIGINS, enforceAppCheck: true,
+    memory: '512MiB', timeoutSeconds: 90, maxInstances: 20, concurrency: 8,
+}, async request => {
+    if (!request.auth?.uid) throw new HttpsError('unauthenticated', 'Inicia sesión para continuar.');
+    return prepareOverview(getFirestore(), request.auth.uid);
 });

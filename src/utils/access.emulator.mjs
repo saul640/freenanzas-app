@@ -36,6 +36,22 @@ test('Private owner access, plans and non-client records',async t=>{
   await deny(setDoc(tx,{...data,schemaVersion:2}));
   await deny(setDoc(tx,{...data,amountMinor:500}));
   await setDoc(tx,data);
+  const summary=doc(db,path+'/ledgerViews/current');
+  assert.equal((await getDoc(summary)).exists(),false);
+  await deny(setDoc(summary,{version:1,count:0,balances:[]}));
+  await deny(getDoc(doc(other.db,summary.path)));
+  await deny(getDocs(collection(db,path+'/ledgerViews')));
+  // Seed as admin on the loopback emulator. The web may read its own view only.
+  const response=await fetch('http://127.0.0.1:18288/v1/projects/'+projectId+'/databases/(default)/documents/'+summary.path,
+    {method:'PATCH',headers:{'Authorization':'Bearer owner','Content-Type':'application/json'},body:JSON.stringify({fields:{version:{integerValue:'1'}}})});
+  assert.equal(response.status,200);
+  assert.equal((await getDoc(summary)).data().version,1);
+  await deny(updateDoc(summary,{version:2}));
+  await deny(deleteDoc(summary));
+  await deny(getDoc(doc(other.db,summary.path)));
+  await deny(updateDoc(tx,{amount:7}));
+  await deny(deleteDoc(tx));
+  await deny(setDoc(doc(db,'transactions',randomUUID()),data));
   await deny(updateDoc(tx,{userId:other.uid}));
   await deny(getDoc(doc(other.db,tx.path)));
   await getDocs(query(collection(db,'transactions'),where('userId','==',uid),where('date','>=','2026-12-01')));

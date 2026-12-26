@@ -16,15 +16,14 @@ import {
     EmailAuthProvider,
     reauthenticateWithCredential
 } from 'firebase/auth';
-import { auth, db, functions } from '../firebase';
+import { auth, functions } from '../firebaseCore';
 import { httpsCallable } from 'firebase/functions';
-import { doc, setDoc, getDoc } from 'firebase/firestore';
-import { clearLedgerFeeds } from '../lib/ledgerFeed';
+
 import { AuthContext } from './AuthContext.js';
-import { onSnapshot } from 'firebase/firestore';
 import { accessLevel, needsVerification } from '../../functions/access';
 import { getTrialEndsAt, TRIAL_DAYS } from '../utils/trial';
 
+const accountSession = () => import('../lib/accountSession');
 const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
 
@@ -70,6 +69,8 @@ const shouldExtendTrialToThirtyDays = (userData, now = new Date()) => {
 
 export function AuthProvider({ children }) {
     const [currentUser, setCurrentUser] = useState(null);
+    const [session, setSession] = useState(null);
+    const [sessionFailed, setSessionFailed] = useState(false);
     const [userData, setUserData] = useState(null);
     const [userDataLoading, setUserDataLoading] = useState(true);
     const [loading, setLoading] = useState(true);
@@ -85,9 +86,11 @@ export function AuthProvider({ children }) {
      * Esto protege los datos de usuarios existentes de ser sobrescritos.
      */
     async function ensureUserProfile(user, extraData = {}) {
-        if (!db) return;
+        const { db, doc, getDoc, setDoc } = await accountSession();
+        if (!db || auth.currentUser?.uid !== user.uid) return;
         const userRef = doc(db, 'users', user.uid);
         const snap = await getDoc(userRef);
+        if (auth.currentUser?.uid !== user.uid) return;
         if (!snap.exists()) {
             const now = new Date();
             const trialEndsAt = getTrialEndsAt(now);
@@ -117,7 +120,7 @@ export function AuthProvider({ children }) {
 
     // Registro con correo y contraseña
     async function signup(email, password, name) {
-        if (!auth || !db) throw new Error("Firebase no está configurado (falta .env.local).");
+        if (!auth) throw new Error("Firebase no está configurado (falta .env.local).");
 
         const userCredential = await createUserWithEmailAndPassword(auth, email, password);
         const user = userCredential.user;
@@ -157,7 +160,7 @@ export function AuthProvider({ children }) {
 
     // Inicio de sesión / registro con Google
     async function loginWithGoogle() {
-        if (!auth || !db) throw new Error("Firebase no está configurado (falta .env.local).");
+        if (!auth) throw new Error("Firebase no está configurado (falta .env.local).");
 
         if (shouldUseRedirectForGoogleAuth()) {
             await signInWithRedirect(auth, googleProvider);
@@ -210,8 +213,13 @@ export function AuthProvider({ children }) {
             console.error('Error completando login con Google redirect:', error);
         });
 
+        let active = true;
+        let generation = 0;
+        let runtime;
         const unsubscribe = onAuthStateChanged(auth, async (user) => {
-            clearLedgerFeeds();
+            const current = ++generation;
+            runtime?.clearLedgerFeeds();
+            setSessionFailed(false);
             // Discard entries left by versions that used shared advisor cache keys.
             try {
                 sessionStorage.removeItem('aiInsights');
@@ -220,23 +228,30 @@ export function AuthProvider({ children }) {
             setUserData(null);
             setUserDataLoading(Boolean(user));
             setCurrentUser(user);
-            if (user) {
-                try {
-                    await ensureUserProfile(user);
-                } catch (e) {
-                    console.error('Error asegurando perfil de usuario:', e);
-                }
-            } else {
-                setUserData(null);
-            }
+            setSession(null);
             setLoading(false);
+            if (!user) return;
+            try {
+                runtime = await accountSession();
+                if (!active || current !== generation) return;
+                if (!runtime.db) throw new Error('Firestore');
+                setSession(runtime);
+                await ensureUserProfile(user);
+            } catch {
+                if (active && current === generation && !runtime?.db) setSessionFailed(true);
+            }
         });
 
-        return unsubscribe;
+        return () => {
+            active = false;
+            runtime?.clearLedgerFeeds();
+            unsubscribe();
+        };
     }, []);
 
     useEffect(() => {
-        if (!currentUser || !db) return;
+        if (!currentUser || !session) return;
+        const { doc, onSnapshot, db } = session;
 
         let isActive = true;
         let receivedServerSnapshot = false;
@@ -297,7 +312,7 @@ export function AuthProvider({ children }) {
             window.clearTimeout(cacheFallbackTimer);
             unsub();
         };
-    }, [currentUser]);
+    }, [currentUser, session]);
 
     const lastCheck = React.useRef(null);
     useEffect(() => {
@@ -354,7 +369,14 @@ export function AuthProvider({ children }) {
 
     return (
         <AuthContext.Provider value={value}>
-            {!loading && children}
+            {sessionFailed ? (
+                <main className="mx-auto max-w-md p-8" role="alert">
+                    <h1 className="text-xl font-bold">No pudimos abrir tu cuenta</h1>
+                    <p className="my-4">Comprueba tu conexión y vuelve a intentarlo.</p>
+                    <button type="button" className="rounded-xl p-3 bg-emerald-800 text-white" onClick={() => window.location.reload()}>Volver a intentar</button>
+                    <button type="button" className="p-3 underline" onClick={logout}>Cerrar sesión</button>
+                </main>
+            ) : loading ? <p className="py-16 text-center" role="status">Abriendo Freenanzas…</p> : children}
         </AuthContext.Provider>
     );
 }

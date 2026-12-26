@@ -1,3 +1,4 @@
+import { syncOverview } from '../ledgerOverview.js';
 import { loanPaid, occurrences } from '../calendar.js';
 import { verifyPrivateCopy } from './private-evidence.js';
 import { FieldPath, FieldValue } from 'firebase-admin/firestore';
@@ -40,6 +41,7 @@ export function accountingRepository(db, { now = Date.now, enabled = false } = {
       const saved=await t.get(key);
       if(saved.exists) {assert(saved.data().fingerprint===hash,'IDEMPOTENCY_CONFLICT','requestId reutilizado con contenido distinto');return {...saved.data().result,replayed:true};}
       const plan=await build(t);
+      await syncOverview(db, t, uid, plan.changes);
       for(const write of plan.writes) write(t);
       const result={...plan.result,requestId};
       t.create(key,{fingerprint:hash,result,createdAt:now()});return result;
@@ -119,7 +121,7 @@ export function accountingRepository(db, { now = Date.now, enabled = false } = {
       const history={...after};delete history.timestamp;
       const writes=[t=>t.create(ref,after),snapshotWrite(ref,1,o.requestId,null,history,'create'),t=>t.set(dr,{transactionIds:[...all,id],updatedAt:now()})];
       for(const link of sourceRefs)writes.push(t=>t.create(link.ref,{...link.source,transactionId:id,fingerprint:fingerprint(o),state:'imported',createdAt:now()}));
-      return {writes,result:{transactionId:id,version:1,created:true}};
+      return {changes:[{after}],writes,result:{transactionId:id,version:1,created:true}};
     });
   }
   async function amend(uid,{transactionId,expectedVersion,requestId,operation,reason}) {
@@ -156,7 +158,7 @@ export function accountingRepository(db, { now = Date.now, enabled = false } = {
       if(oldDr.path!==newDr.path)writes.push(t=>t.set(oldDr,{transactionIds:(oldIndex.data()?.transactionIds||[]).filter(id=>id!==transactionId),updatedAt:now()}));
       writes.push(t=>t.set(newDr,{transactionIds:[transactionId],updatedAt:now()}));
       if(sourceLink)writes.push(t=>t.set(sourceLink,{...o.source,transactionId,fingerprint:fingerprint(o),state:'imported',updatedAt:now()}));
-      return {writes,result:{transactionId,version,created:false}};
+      return {changes:[{before,after}],writes,result:{transactionId,version,created:false}};
     });
   }
   async function voidOperation(uid,{transactionId,expectedVersion,requestId,reason}) {
@@ -165,7 +167,7 @@ export function accountingRepository(db, { now = Date.now, enabled = false } = {
       const before=owner(uid,await t.get(ref));assert(before.schemaVersion===2,'LEGACY_RECONCILIATION_REQUIRED','No anules registros heredados sin conciliación');assert(before.version===expectedVersion,'VERSION_CONFLICT','Versión desactualizada');
       assert(['pending','authorized'].includes(before.status),'USE_REVERSAL','Una operación liquidada debe revertirse, no anularse');
       const version=before.version+1,after={...before,status:'voided',estado:'anulado',version,voidReason:reason,updatedAt:now()};
-      return {writes:[t=>t.set(ref,after),snapshotWrite(ref,version,requestId,before,after,'void')],result:{transactionId,version}};
+      return {changes:[{before,after}],writes:[t=>t.set(ref,after),snapshotWrite(ref,version,requestId,before,after,'void')],result:{transactionId,version}};
     });
   }
   async function reverse(uid,{transactionId,expectedVersion,requestId,date,evidence,reason}) {
@@ -177,7 +179,7 @@ export function accountingRepository(db, { now = Date.now, enabled = false } = {
       const after=clean({...o,userId:uid,version:1,sourceRow:null,accountingEffect:{currency:before.currency,incomeMinor:String(-BigInt(before.accountingEffect.incomeMinor)),expenseMinor:String(-BigInt(before.accountingEffect.expenseMinor))},balanceEffects:(before.balanceEffects||[]).map(p=>({...p,deltaMinor:String(-BigInt(p.deltaMinor))})),timestamp:FieldValue.serverTimestamp(),createdAt:now(),updatedAt:now()});
       const original={...before,status:'reversed',estado:'revertido',reversedBy:reverseId,version:before.version+1,updatedAt:now()};
       const h={...after};delete h.timestamp;
-      return {writes:[t=>t.set(ref,original),snapshotWrite(ref,original.version,requestId,before,original,'reverse_original'),t=>t.create(reverseRef,after),snapshotWrite(reverseRef,1,requestId,null,h,'reversal')],result:{transactionId:reverseId,version:1,reversedTransactionId:transactionId}};
+      return {changes:[{before,after:original},{after}],writes:[t=>t.set(ref,original),snapshotWrite(ref,original.version,requestId,before,original,'reverse_original'),t=>t.create(reverseRef,after),snapshotWrite(reverseRef,1,requestId,null,h,'reversal')],result:{transactionId:reverseId,version:1,reversedTransactionId:transactionId}};
     });
   }
   async function attach(uid,{transactionId,expectedVersion,requestId,evidence}) {

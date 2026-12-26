@@ -155,6 +155,13 @@ service cloud.firestore {
     }
 
     // Accounting v2 records/history are written only through the versioned gateway.
+    // Direct writes from legacy clients cannot maintain an initialized
+    // server summary. All supported web and MCP paths use atomic functions.
+    function canWriteLegacy(userId) {
+      return isWritableOwner(userId)
+        && !exists(/databases/$(database)/documents/users/$(userId)/ledgerViews/current);
+    }
+
     function isClientLegacyTransaction() {
       return !request.resource.data.keys().hasAny(['schemaVersion','operationType','amountMinor','amountDecimal','accountingEffect','balanceEffects','sourceRow','importBatchId','automaticPayment','paymentSourceType','appRevision']);
     }
@@ -228,6 +235,12 @@ service cloud.firestore {
         allow update: if isWritableOwner(userId) && uidUnchanged() && isValidCustomCategory(userId);
       }
 
+      // Account totals are derived by trusted writers and cannot be listed.
+      match /ledgerViews/current {
+        allow get: if isSignedInOwner(userId);
+        allow list, write: if false;
+      }
+
       match /accounts/{accountId} {
         allow read: if isSignedInOwner(userId);
         allow write: if false;
@@ -274,13 +287,13 @@ service cloud.firestore {
     // Regla para la colección raíz de transacciones
     match /transactions/{transactionId} {
       allow create: if request.auth != null
-        && isWritableOwner(request.resource.data.userId) && isValidTransactionOwner()
+        && canWriteLegacy(request.resource.data.userId) && isValidTransactionOwner()
         && isClientLegacyTransaction()
         && isValidTransactionData();
       allow read: if request.auth != null && resource.data.userId == request.auth.uid;
-      allow delete: if isWritableOwner(resource.data.userId) && !isExistingLedgerTransaction();
+      allow delete: if canWriteLegacy(resource.data.userId) && !isExistingLedgerTransaction();
       allow update: if request.auth != null
-        && isWritableOwner(resource.data.userId) && uidUnchanged()
+        && canWriteLegacy(resource.data.userId) && uidUnchanged()
         && !isExistingLedgerTransaction()
         && isClientLegacyTransaction()
         && request.resource.data.userId == request.auth.uid

@@ -4,7 +4,7 @@ import { useAuth } from '../hooks/useAuth';
 import { collection, addDoc, onSnapshot, updateDoc, deleteDoc, doc, serverTimestamp } from 'firebase/firestore';
 import { db } from '../firebase';
 import { saveMovement, movementError } from '../lib/finance';
-import { occurrences, cents, dayKey, period, cardCommitments } from '../../functions/calendar';
+import { occurrences, cents, dayKey, cardCommitments } from '../../functions/calendar';
 import { parseDopToMinorUnits } from '../utils/money';
 import BottomNav from './BottomNav';
 
@@ -56,7 +56,12 @@ export default function RecurringExpenses() {
     const [confirmDelete, setConfirmDelete] = useState(null);
     const [openMenu, setOpenMenu] = useState(null);
 
-    const today = new Date();
+    const [todayKey,setTodayKey] = useState(()=>dayKey());
+    useEffect(()=>{
+        const timer=setInterval(()=>setTodayKey(dayKey()),60000);
+        return ()=>clearInterval(timer);
+    },[]);
+    const today = new Date(todayKey+'T12:00:00');
     const [viewMonth, setViewMonth] = useState(today.getMonth());
     const [viewYear, setViewYear] = useState(today.getFullYear());
 
@@ -67,8 +72,8 @@ export default function RecurringExpenses() {
         if (!currentUser || !db) return;
         const ref = collection(db, 'users', currentUser.uid, 'recurring');
         const unsub = onSnapshot(ref, snap => {
-            setRecurring(snap.docs.map(d => ({ id: d.id, ...d.data() })).filter(r => r.name));
-        });
+            setRecurring(snap.docs.map(d => ({ ...d.data(), id:d.id })).filter(r => r.name));
+        }, () => setNotice('No pudimos actualizar tus vencimientos. Revisa la conexión.'));
         return unsub;
     }, [currentUser]);
 
@@ -76,14 +81,13 @@ export default function RecurringExpenses() {
     useEffect(() => {
         if (!currentUser || !db) return;
         return onSnapshot(collection(db, 'users', currentUser.uid, 'creditCards'), snap => {
-            setCreditCards(snap.docs.map(d => ({ id: d.id, ...d.data() })));
-        });
+            setCreditCards(snap.docs.map(d => ({ ...d.data(), id:d.id })));
+        }, () => setNotice('No pudimos verificar los pagos de tarjeta. Revisa la conexión.'));
     }, [currentUser]);
 
     const selectedMonth = monthKey(viewYear, viewMonth);
-    const todayKey = dayKey(today);
     const enrichedItems = useMemo(() => {
-        const items = selectedMonth === period() ? cardCommitments(recurring, creditCards, selectedMonth, currency)
+        const items = selectedMonth === todayKey.slice(0,7) ? cardCommitments(recurring, creditCards, selectedMonth, currency)
             : recurring.filter(item => item.type !== 'credit_card');
         return items.filter(item => !item.isDeleted && (item.currency || 'DOP') === currency).map(item => {
             const dues = occurrences(item, selectedMonth);
@@ -165,23 +169,30 @@ export default function RecurringExpenses() {
 
     // ─── Delete recurring ───
     const handleDelete = async (itemId) => {
-        if (!currentUser || !db) return;
+        if (!currentUser || !db || saving || processing) return;
         const item = recurring.find(r => r.id === itemId);
-        if (item?.type === 'credit_card') {
-            await updateDoc(doc(db, 'users', currentUser.uid, 'recurring', itemId), { isDeleted: true });
-        } else {
-            await deleteDoc(doc(db, 'users', currentUser.uid, 'recurring', itemId));
+        setSaving(true);
+        setNotice('');
+        try {
+            const ref = doc(db, 'users', currentUser.uid, 'recurring', itemId);
+            if (item?.type === 'credit_card') await updateDoc(ref, { isDeleted: true });
+            else await deleteDoc(ref);
+            setConfirmDelete(null);
+        } catch {
+            setNotice('No pudimos eliminar el pago recurrente. Comprueba la conexión.');
+        } finally {
+            setSaving(false);
         }
-        setConfirmDelete(null);
     };
 
     const togglePaid = async (item, due) => {
-        if (processing || !currentUser) return;
+        if (processing || saving || !currentUser) return;
         const existing = due.paid && item.paymentsByDate?.[due.date]?.transactionId;
         const message = existing ? '¿Anular el registro de este pago?'
             : '¿Registrar hoy ' + currency + ' ' + formatMoney(due.pendingAmount) + ' por el vencimiento del ' + due.date + '?';
         if (!window.confirm(message + ' Solo cambia tus registros en Freenanzas.')) return;
-        setProcessing(true);
+        setConfirmDelete(null);
+        setProcessing({id:item.id,date:due.date,undo:!!existing});
         setNotice('');
         try {
             await saveMovement(existing ? { action: 'undo', transactionId: existing }
@@ -205,23 +216,23 @@ export default function RecurringExpenses() {
                     <span className="material-symbols-rounded text-2xl text-gray-800">arrow_back_ios_new</span>
                 </button>
                 <h1 className="text-xl font-bold text-gray-900">Pagos Recurrentes</h1>
-                <button onClick={() => { if (showForm) resetForm(); else setShowForm(true); }} className="w-10 h-10 flex items-center justify-center rounded-xl bg-primary/10 hover:bg-primary/20 active:scale-95 transition-all">
+                <button disabled={saving || !!processing} onClick={() => { if (showForm) resetForm(); else setShowForm(true); }} className="w-10 h-10 flex items-center justify-center rounded-xl bg-primary/10 hover:bg-primary/20 active:scale-95 transition-all">
                     <span className="material-symbols-rounded text-2xl text-primary">{showForm ? 'close' : 'add'}</span>
                 </button>
             </header>
 
             <div className="pt-28 pb-28 px-5 space-y-5">
                 <label className="flex items-center justify-between text-sm text-slate-800">Calendario por moneda
-                    <select className="rounded-xl border-slate-200" disabled={showForm||saving||processing} value={currency} onChange={e=>{setCurrency(e.target.value);setNotice('');}}>
+                    <select className="rounded-xl border-slate-200" disabled={showForm||saving||!!processing} value={currency} onChange={e=>{setCurrency(e.target.value);setNotice('');}}>
                         <option>DOP</option><option>USD</option>
                     </select>
                 </label>
                 {/* Calendar */}
                 <div className="bg-white rounded-[28px] p-5 shadow-[0_4px_20px_-4px_rgba(0,0,0,0.05)]">
                     <div className="flex items-center justify-between mb-4">
-                        <button onClick={prevMonth} className="p-2 rounded-xl hover:bg-gray-100 active:scale-95"><span className="material-symbols-rounded text-gray-600">chevron_left</span></button>
+                        <button disabled={!!processing} aria-label="Mes anterior" onClick={prevMonth} className="p-2 rounded-xl hover:bg-gray-100 active:scale-95"><span className="material-symbols-rounded text-gray-600">chevron_left</span></button>
                         <h3 className="text-lg font-bold text-gray-900">{MONTHS[viewMonth]} {viewYear}</h3>
-                        <button onClick={nextMonth} className="p-2 rounded-xl hover:bg-gray-100 active:scale-95"><span className="material-symbols-rounded text-gray-600">chevron_right</span></button>
+                        <button disabled={!!processing} aria-label="Mes siguiente" onClick={nextMonth} className="p-2 rounded-xl hover:bg-gray-100 active:scale-95"><span className="material-symbols-rounded text-gray-600">chevron_right</span></button>
                     </div>
 
                     {/* Weekday headers */}
@@ -317,11 +328,25 @@ export default function RecurringExpenses() {
 
                                         <div className="text-right shrink-0 flex flex-col items-end gap-1">
                                             <p className={`font-extrabold ${isOverdue ? 'text-red-600' : 'text-gray-900'}`}>{currency} {formatMoney(r.amount)}</p>
-                                            <div className={r.type === 'credit_card' ? 'hidden' : 'relative'}>
+                                            <div className={r.type === 'credit_card' ? 'hidden' : 'relative'}
+                                                onKeyDown={event => {
+                                                    if (menuOpen && event.key === 'Escape') {
+                                                        event.preventDefault();
+                                                        setOpenMenu(null);
+                                                        event.currentTarget.querySelector('button[aria-expanded]')?.focus();
+                                                    }
+                                                }}
+                                                onBlur={event => {
+                                                    if (menuOpen && event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) {
+                                                        setOpenMenu(null);
+                                                    }
+                                                }}>
                                                 <button
+                                                    disabled={saving || !!processing}
+                                                    aria-label={'Opciones de ' + r.name}
+                                                    aria-expanded={menuOpen}
                                                     onClick={(e) => { e.stopPropagation(); setOpenMenu(menuOpen ? null : r.id); }}
                                                     className="w-8 h-8 flex items-center justify-center rounded-full hover:bg-gray-100 active:scale-90 transition-all"
-                                                    aria-label="Opciones"
                                                 >
                                                     <span className="material-symbols-rounded text-xl text-gray-400">more_vert</span>
                                                 </button>
@@ -356,9 +381,11 @@ export default function RecurringExpenses() {
                                             {r.type === 'credit_card'
                                                 ? <button onClick={() => navigate('/cards')} className="py-2 font-bold text-indigo-700">Ver tarjeta</button>
                                                 : <button onClick={() => togglePaid(r, due)}
-                                                    disabled={processing || (due.paid && !r.paymentsByDate?.[due.date])}
+                                                    disabled={saving || !!processing || (due.paid && !r.paymentsByDate?.[due.date])}
                                                     className="rounded-xl px-3 py-2 font-semibold bg-emerald-50 text-emerald-800 disabled:opacity-60">
-                                                    {due.paid ? (r.paymentsByDate?.[due.date] ? 'Deshacer pago' : 'Registrado') : 'Registrar pago'}
+                                                    {processing?.id === r.id && processing.date === due.date
+                                                        ? <span role="status">{processing.undo ? 'Anulando…' : 'Registrando…'}</span>
+                                                        : due.paid ? (r.paymentsByDate?.[due.date] ? 'Deshacer pago' : 'Registrado') : 'Registrar pago'}
                                                 </button>}
                                         </div>
                                     ))}
@@ -368,10 +395,10 @@ export default function RecurringExpenses() {
                                                 <span className="material-symbols-rounded text-red-500 text-xl">warning</span>
                                                 <p className="text-sm text-red-800 font-bold">¿Eliminar "{r.name}"?</p>
                                             </div>
-                                            <p className="text-xs text-gray-500 mb-3">Esta acción no se puede deshacer. Se eliminará este pago recurrente permanentemente.</p>
+                                            <p className="text-xs text-gray-500 mb-3">El historial se conservará. Si eliminas este compromiso, ya no podrás deshacer sus pagos desde el calendario.</p>
                                             <div className="flex gap-2">
                                                 <button onClick={() => setConfirmDelete(null)} className="flex-1 text-sm font-bold py-2.5 rounded-xl bg-gray-100 text-gray-600 hover:bg-gray-200 active:scale-[0.98] transition-all">Cancelar</button>
-                                                <button onClick={() => handleDelete(r.id)} className="flex-1 text-sm font-bold py-2.5 rounded-xl bg-red-600 text-white hover:bg-red-700 active:scale-[0.98] transition-all">Sí, eliminar</button>
+                                                <button disabled={saving || !!processing} onClick={() => handleDelete(r.id)} className="flex-1 text-sm font-bold py-2.5 rounded-xl bg-red-600 text-white hover:bg-red-700 active:scale-[0.98] transition-all">Sí, eliminar</button>
                                             </div>
                                         </div>
                                     )}

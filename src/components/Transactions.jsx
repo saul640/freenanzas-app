@@ -9,7 +9,7 @@ import BottomNav from './BottomNav';
 import PendingPayments from './PendingPayments';
 import TransactionDetailModal from './TransactionDetailModal';
 import PaywallModal from './PaywallModal';
-import { formatTransactionMoney, getTransactionSign, getOperationLabel } from '../utils/accounting';
+import { formatTransactionMoney, getTransactionSign, movementStatusSuffix, getOperationLabel } from '../utils/accounting';
 
 export default function Transactions() {
     const navigate = useNavigate();
@@ -25,7 +25,7 @@ export default function Transactions() {
         if (!currentUser || !db) return;
         const unsubscribe = onSnapshot(
             collection(db, 'users', currentUser.uid, 'creditCards'),
-            (snap) => setCreditCards(snap.docs.map(d => ({ id: d.id, ...d.data() }))),
+            (snap) => setCreditCards(snap.docs.map(d => ({ ...d.data(), id: d.id }))),
             (err) => console.error('Error loading cards:', err),
         );
         return unsubscribe;
@@ -102,7 +102,7 @@ export default function Transactions() {
                                         </div>
                                         <div className="min-w-0">
                                             <p className="font-semibold text-sm truncate">{tx.note || tx.description || tx.category}</p>
-                                            <p className="text-xs text-gray-400 mt-0.5">{formatDate(tx.date ? new Date(`${tx.date}T12:00:00`) : tx.timestamp || tx.createdAt)} · {getOperationLabel(tx)}{tx.schemaVersion === 2 ? ` · ${tx.status}` : ''}</p>
+                                            <p className="text-xs text-slate-600 mt-0.5">{formatDate(tx.date || tx.timestamp || tx.createdAt)} · {getOperationLabel(tx)}{movementStatusSuffix(tx)}</p>
                                         </div>
                                     </div>
                                     <div className="flex items-center gap-2 shrink-0 ml-3">

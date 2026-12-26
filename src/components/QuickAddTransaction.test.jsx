@@ -11,7 +11,8 @@ const { saveTransactionMock, navigateMock } = vi.hoisted(() => ({
 
 vi.mock('react-router-dom', () => ({ useNavigate: () => navigateMock, useLocation: () => ({ state: null, key: 'test', pathname: '/add' }) }));
 vi.mock('../hooks/useAuth', () => ({ useAuth: () => ({ currentUser: { uid: 'fake-user' } }) }));
-vi.mock('../firebase', () => ({ functions: {}, storage: {} }));
+vi.mock('../firebase', () => ({ functions: {} }));
+vi.mock('../firebaseStorage', () => ({ storage:{} }));
 vi.mock('firebase/functions', () => ({ httpsCallable: () => saveTransactionMock }));
 vi.mock('firebase/storage', () => ({ ref: vi.fn(), uploadBytes: vi.fn() }));
 vi.mock('./BottomNav', () => ({ default: () => <nav aria-label="Navegación principal" /> }));

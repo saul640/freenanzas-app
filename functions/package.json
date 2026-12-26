@@ -7,29 +7,25 @@
     "node": "22"
   },
   "scripts": {
-    "lint": "node --check index.js && node --check quickTransaction.js && node --check csvImports.js",
+    "lint": "node --check index.js && node --check quickTransaction.js && node --check csvImports.js && node --check ledgerAmounts.js && node --check ledgerOverview.js",
     "test": "node --test test-quick-transaction.mjs test-csv-import.mjs test-access.mjs",
-    "test:emulators": "node --test test-finance-emulator.mjs test-service-emulator.mjs test-mcp-emulator.mjs ../src/utils/access.emulator.mjs",
+    "test:emulators": "node --test test-finance-emulator.mjs test-overview-emulator.mjs test-service-emulator.mjs test-mcp-emulator.mjs ../src/utils/access.emulator.mjs",
+    "benchmark:overview": "node scripts/benchmark-overview.mjs",
     "test:mcp": "node --test mcp/*.test.js",
     "lint:mcp": "node --check mcp/oauth.js && node --check mcp/store.js && node --check mcp/tools.js && node --check mcp/repository.js && node --check mcp/app.js && node --check mcp/index.js && node --check mcp/accounting-domain.js && node --check mcp/accounting-repository.js && node --check mcp/accounting-tools.js"
   },
   "dependencies": {
-    "@modelcontextprotocol/node": "2.1.2",
-    "@modelcontextprotocol/server": "2.4.0",
+    "@modelcontextprotocol/node": "2.1.3",
+    "@modelcontextprotocol/server": "2.6.0",
     "express": "^5.3.0",
-    "firebase-admin": "^13.10.0",
-    "firebase-functions": "^7.2.5",
+    "firebase-admin": "^14.7.0",
+    "firebase-functions": "^7.4.1",
     "zod": "^4.6.7"
   },
   "overrides": {
-    "google-gax": {
-      "uuid": "^11.1.1"
-    },
-    "teeny-request": {
-      "uuid": "^11.1.1"
-    }
+    "@firebase/database-types": "1.0.22"
   },
   "devDependencies": {
-    "@modelcontextprotocol/sdk": "1.32.2"
+    "@modelcontextprotocol/sdk": "1.32.3"
   }
 }

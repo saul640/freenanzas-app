@@ -13,11 +13,16 @@ const fakeDatabase = () => {
   const documents = new Map();
   let queue = Promise.resolve();
   const makeRef = (path) => ({ path, get: async () => ({ exists: documents.has(path), data: () => documents.get(path) }) });
-  const makeQuery = (name, value, max = Infinity) => ({
+  const makeQuery = (name, value, max = Infinity, matches = () => true) => ({
     query: true, name, value, max,
-    limit: (nextMax) => makeQuery(name, value, nextMax),
+    limit: (nextMax) => makeQuery(name, value, nextMax, matches),
+    where: (field, op, values) => {
+      assert.equal(op, 'in');
+      assert.ok(values.length && values.length <= 30);
+      return makeQuery(name, value, max, data => values.includes(field.split('.').reduce((v, k) => v?.[k], data)));
+    },
     get: async () => {
-      const docs = [...documents.entries()].filter(([path, data]) => path.startsWith(`${name}/`) && data.userId === value)
+      const docs = [...documents.entries()].filter(([path, data]) => path.startsWith(`${name}/`) && data.userId === value && matches(data))
         .slice(0, max).map(([path, data]) => ({ id: path.split('/').at(-1), data: () => data }));
       return { size: docs.length, docs };
     },

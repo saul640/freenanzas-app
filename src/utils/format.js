@@ -7,18 +7,22 @@ export const formatMoney = (amount) => {
 
 export const formatDate = (timestamp) => {
   if (!timestamp) return 'Reciente';
-  const date = timestamp.toDate ? timestamp.toDate() : new Date(timestamp);
+  const calendarOnly = typeof timestamp === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(timestamp);
+  const date = calendarOnly ? new Date(timestamp + 'T12:00:00') : timestamp.toDate ? timestamp.toDate() : new Date(timestamp);
+  if (Number.isNaN(date.getTime())) return 'Fecha sin confirmar';
   const today = new Date();
   const yesterday = new Date();
   yesterday.setDate(yesterday.getDate() - 1);
 
   if (date.toDateString() === today.toDateString()) {
+    if (calendarOnly) return 'Hoy';
     return `Hoy, ${date.toLocaleTimeString('es-DO', { hour: '2-digit', minute: '2-digit', hour12: true })}`;
   }
   if (date.toDateString() === yesterday.toDateString()) {
+    if (calendarOnly) return 'Ayer';
     return `Ayer, ${date.toLocaleTimeString('es-DO', { hour: '2-digit', minute: '2-digit', hour12: true })}`;
   }
-  return date.toLocaleDateString('es-DO', { day: 'numeric', month: 'short' });
+  return date.toLocaleDateString('es-DO', { day: 'numeric', month: 'short', year:date.getFullYear() === today.getFullYear() ? undefined : 'numeric' });
 };
 
 export const getCategoryIcon = (category) => {

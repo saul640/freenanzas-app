@@ -42,7 +42,7 @@ export function debtRows(cards, loans, currency, month) {
     const payment = nonnegative(usd ? card.minPaymentUSD ?? card.pagoMinimoUSD : card.minPaymentDOP ?? card.pagoMinimo ?? card.minPayment);
     const day = card.fechaLimitePago || card.paymentDueDay;
     if (balance) rows.push({ id:'c-'+card.id, kind:'card', name:card.name, balance, payment,
-      rate:card.interestRate, day, paid:card['payments'+currency]?.[month] || 0 });
+      rate:usd ? card.interestRateUSD : card.interestRate, day, paid:card['payments'+currency]?.[month] || 0 });
     const extra = !usd && nonnegative(card.credimasTotalAdeudado);
     if (extra) rows.push({id:'e-'+card.id,kind:'extra',name:'Credimás · '+card.name,balance:extra,
       payment:nonnegative(card.credimasCuotaMensual),rate:card.credimasInterestRate,day,paid:0});
@@ -62,8 +62,8 @@ export function payoff(debts, extra, strategy) {
   const rows = debts.filter(x=>x.balance > 0).map(row=>({...row}));
   const budget = extra + sum(rows,r=>r.payment);
   if (!rows.length) return {months:0, interest:0, budget:0};
-  if (!Number.isSafeInteger(extra) || extra < 0 || rows.some(d=>!Number.isSafeInteger(d.payment) || d.payment<=0 ||
-      d.rate == null || d.rate === '' || !Number.isFinite(Number(d.rate)) || Number(d.rate)<0)) return {error:'Completa la tasa anual y el pago mínimo de cada deuda.'};
+  if (!Number.isSafeInteger(budget) || !Number.isSafeInteger(extra) || extra < 0 || rows.some(d=>!Number.isSafeInteger(d.balance) || !Number.isSafeInteger(d.payment) || d.payment<=0 ||
+      d.rate == null || !String(d.rate).trim() || !Number.isFinite(Number(d.rate)) || Number(d.rate)<0)) return {error:'Completa la tasa anual y el pago mínimo de cada deuda.'};
   let interest=0;
   const order = (a,b) => strategy==='snowball' ? a.balance-b.balance || b.rate-a.rate : b.rate-a.rate || a.balance-b.balance;
   const first = rows.sort(order)[0].name;
@@ -73,6 +73,7 @@ export function payoff(debts, extra, strategy) {
       const fee=charge(d.balance,d.rate);
       interest+=fee;
       d.balance+=fee;
+      if (!Number.isSafeInteger(interest) || !Number.isSafeInteger(d.balance)) return {error:'El saldo o los intereses exceden el rango de la simulación.'};
       const minimum=Math.min(d.payment,d.balance);
       d.balance-=minimum;
       available-=minimum;
@@ -126,6 +127,7 @@ export function planForCurrency({transactions=[],cards=[],loans=[],recurring=[],
   const worth=cash+(settings.assets || 0)-debt;
   const remaining=new Map(debts.map(d=>[d.id,d.balance]));
   if (debts.some(d=>!d.day || !d.payment)) notices.push('Faltan cuotas o días de pago. La proyección omite los vencimientos incompletos.');
+  if (debts.some(d=>d.rate==null || d.rate==='')) notices.push('Faltan tasas anuales. Para esas deudas solo proyectamos cuotas sin calcular intereses.');
   for(let key=month; key<=horizon.slice(0,7); key=shiftMonth(key,1)) {
     if (settings.income>0 && settings.incomeDay) {
       const date=dueOn(key,settings.incomeDay);

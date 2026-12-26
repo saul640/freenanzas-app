@@ -66,6 +66,7 @@ vi.mock('../hooks/useDailyInsight', () => ({
     useDailyInsight: () => ({ insight: 'Mantén un presupuesto claro.', loading: false }),
 }));
 
+vi.mock('../lib/overviewFeed', async () => ({watchOverview: (await import('../lib/ledgerFeed')).watchLedger}));
 vi.mock('../firebase', () => ({ db: {} }));
 vi.mock('firebase/firestore', () => ({
     collection: (_db, ...parts) => ({ path: parts.join('/') }),
@@ -159,6 +160,6 @@ describe('Dashboard', () => {
     it('abre el formulario avanzado desde el acceso Filtro IA', () => {
         render(<Dashboard />);
         fireEvent.click(screen.getByRole('button', { name: /Filtro IA/ }));
-        expect(navigate).toHaveBeenCalledWith('/add-advanced');
+        expect(navigate).toHaveBeenCalledWith('/add-advanced?consulta=1&currency=DOP');
     });
 });

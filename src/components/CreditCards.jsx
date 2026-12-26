@@ -45,7 +45,7 @@ const getCardMinPaymentUSD = (card) => card.minPaymentUSD ?? card.pagoMinimoUSD 
 const EMPTY_FORM = {
     name: '', limitePesos: '', limiteDolares: '', balanceALaFecha: '', balanceAlCorte: '',
     balanceDolaresALaFecha: '', balanceDolaresAlCorte: '',
-    pagoMinimo: '', pagoMinimoUSD: '', fechaLimitePago: '25', cutoffDay: '15', interestRate: '',
+    pagoMinimo: '', pagoMinimoUSD: '', fechaLimitePago: '25', cutoffDay: '15', interestRate: '', interestRateUSD: '',
     credimasLimiteAprobado: '', credimasDisponible: '', credimasTotalAdeudado: '', credimasCuotaMensual: '',
     notificacionesPago: true,
 };
@@ -71,26 +71,18 @@ export default function CreditCards() {
     const appId = 'finanzas_boveda_dual_v2';
 
     useEffect(() => {
-        if (!currentUser || !db || !appId) {
-            setCards([]);
-            setExpandedCard(null);
-            setShowForm(false);
-            setEditId(null);
-            setPaymentCard(null);
-            setPaymentAmount('');
-            setPaymentCurrency('DOP');
-            return;
-        }
+        // PrivateRoute remounts the screen on every owner change.
+        if (!currentUser || !db || !appId) return;
         const unsubCards = onSnapshot(collection(db, 'users', currentUser.uid, 'creditCards'), snap => {
-            setCards(snap.docs.map(d => ({ id: d.id, ...d.data() })));
-        });
+            setCards(snap.docs.map(d => ({ ...d.data(), id:d.id })));
+        }, () => setNotice('No pudimos actualizar las tarjetas. Comprueba tu conexión.'));
         return () => { unsubCards(); };
     }, [currentUser, appId]);
 
     const formatMoney = useCallback(n => new Intl.NumberFormat('es-DO', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(n), []);
 
     const initialCard = React.useRef(null);
-    const openAdd = () => { setEditId(null); setForm(EMPTY_FORM); setShowForm(true); };
+    const openAdd = () => { setNotice(''); setEditId(null); setForm(EMPTY_FORM); setShowForm(true); };
     const openEdit = (card) => {
         setNotice('');
         setEditId(card.id);
@@ -105,6 +97,7 @@ export default function CreditCards() {
             pagoMinimoUSD: String(card.minPaymentUSD ?? card.pagoMinimoUSD ?? ''),
             fechaLimitePago: String(card.fechaLimitePago || card.paymentDueDay || '25'),
             cutoffDay: String(card.cutoffDay || '15'), interestRate: String(card.interestRate ?? ''),
+            interestRateUSD: String(card.interestRateUSD ?? ''),
             credimasLimiteAprobado: String(card.credimasLimiteAprobado || ''),
             credimasDisponible: String(card.credimasDisponible || ''),
             credimasTotalAdeudado: String(card.credimasTotalAdeudado || ''),
@@ -116,6 +109,10 @@ export default function CreditCards() {
 
     const handleSave = async () => {
         if (!form.name.trim() || !currentUser || !appId) return;
+        if (![form.fechaLimitePago,form.cutoffDay].every(day=>Number.isInteger(Number(day)) && Number(day)>=1 && Number(day)<=31)) {
+            setNotice('Elige días de corte y pago del 1 al 31.');
+            return;
+        }
         setSaving(true);
         const limitDOP = parseFloat(form.limitePesos) || 0;
         const limitUSD = parseFloat(form.limiteDolares) || 0;
@@ -142,6 +139,7 @@ export default function CreditCards() {
             fechaLimitePago: parseInt(form.fechaLimitePago) || 25,
             cutoffDay: parseInt(form.cutoffDay) || 15,
             interestRate: form.interestRate === '' ? null : Number(form.interestRate),
+            interestRateUSD: form.interestRateUSD === '' ? null : Number(form.interestRateUSD),
             // Legacy compat
             limit: limitDOP,
             balance: balanceDOP,
@@ -182,8 +180,20 @@ export default function CreditCards() {
     };
 
     const handleDelete = async (id) => {
-        if (!currentUser || !appId) return;
-        await deleteDoc(doc(db, 'users', currentUser.uid, 'creditCards', id));
+        if (saving || processingPayment || !currentUser || !appId) return;
+        const name = initialCard.current?.name || 'esta tarjeta';
+        if (!window.confirm('¿Eliminar «'+name+'» de Freenanzas? Se conservará el historial, pero no podrás deshacer pagos vinculados a la tarjeta eliminada. Esta acción es permanente.')) return;
+        setSaving(true);
+        setNotice('');
+        try {
+            await deleteDoc(doc(db, 'users', currentUser.uid, 'creditCards', id));
+            setShowForm(false);
+            setEditId(null);
+        } catch {
+            setNotice('No pudimos eliminar la tarjeta. Revisa la conexión antes de reintentar.');
+        } finally {
+            setSaving(false);
+        }
     };
 
     const openPayment = (card, currency = 'DOP') => {
@@ -194,7 +204,7 @@ export default function CreditCards() {
     };
 
     const handlePayment = async () => {
-        if (!currentUser || !appId || !paymentCard) return;
+        if (!currentUser || !appId || !paymentCard || processingPayment) return;
         const amountMinor = parseDopToMinorUnits(paymentAmount);
         if (!amountMinor || amountMinor > cents(paymentBalance)) {
             setNotice('Escribe un importe positivo que no supere el saldo, con hasta dos decimales.');
@@ -261,6 +271,7 @@ export default function CreditCards() {
                     <h1 className="text-xl font-bold text-gray-900">Tarjetas de Crédito</h1>
                     <button onClick={openAdd} className="w-10 h-10 flex items-center justify-center rounded-xl bg-primary/10 hover:bg-primary/20 active:scale-95 transition-all"><span className="material-symbols-rounded text-2xl text-primary">add</span></button>
                 </header>
+                {notice && !showForm && !paymentCard && <p role="alert" className="mx-5 rounded-xl bg-red-50 p-3 text-sm text-red-800">{notice}</p>}
 
                 <div className="pt-28 pb-40 px-5 space-y-5">
                     {/* ══════════ SUMMARY ══════════ */}
@@ -330,7 +341,7 @@ export default function CreditCards() {
                                                     <button onClick={() => openPayment(card)} className="w-8 h-8 rounded-lg bg-white/10 flex items-center justify-center active:scale-90 transition-transform">
                                                         <span className="material-symbols-rounded text-white/70 text-lg">payments</span>
                                                     </button>
-                                                    <button onClick={() => openEdit(card)} className="w-8 h-8 rounded-lg bg-white/10 flex items-center justify-center active:scale-90 transition-transform">
+                                                    <button aria-label={"Editar tarjeta "+card.name} onClick={() => openEdit(card)} className="w-8 h-8 rounded-lg bg-white/10 flex items-center justify-center active:scale-90 transition-transform">
                                                         <span className="material-symbols-rounded text-white/70 text-lg">edit</span>
                                                     </button>
                                                     <span className="material-symbols-rounded text-3xl text-white/30">credit_card</span>
@@ -461,7 +472,7 @@ export default function CreditCards() {
                 {/* ══════════ ADD/EDIT FORM MODAL ══════════ */}
                 {showForm && (
                     <div className="fixed inset-0 z-50 flex items-end justify-center">
-                        <div className="absolute inset-0 bg-black/40 backdrop-blur-sm" onClick={() => { setShowForm(false); setEditId(null); }} />
+                        <div className="absolute inset-0 bg-black/40 backdrop-blur-sm" onClick={() => { if (!saving) { setShowForm(false); setEditId(null); } }} />
                         <div className="relative w-full max-w-md bg-white rounded-t-[32px] max-h-[85vh] flex flex-col animate-in slide-in-from-bottom duration-300">
                             <div className="shrink-0 pt-6 px-6">
                                 <div className="w-12 h-1.5 bg-gray-200 rounded-full mx-auto mb-5" />
@@ -536,12 +547,14 @@ export default function CreditCards() {
                                         </div>
                                     </div>
 
-                                    {/* Rate & Cutoff */}
                                     <div className="grid grid-cols-2 gap-3">
-                                        <div>
-                                            <label className="text-[10px] text-gray-400 mb-0.5 block">Tasa %/año</label>
-                                            <input type="number" value={form.interestRate} onChange={e => setForm({ ...form, interestRate: e.target.value })} placeholder="40" className="w-full bg-gray-50 rounded-xl px-3 py-2.5 text-sm font-medium outline-none" />
-                                        </div>
+                                        {['DOP','USD'].map(currency => {
+                                            const key = currency==='DOP' ? 'interestRate' : 'interestRateUSD';
+                                            return <label key={key} className="text-xs font-medium text-slate-700">Tasa anual {currency} (%)
+                                                <input type="number" min="0" step="0.01" value={form[key]} onChange={e=>setForm({...form,[key]:e.target.value})}
+                                                    placeholder="Sin registrar" className="mt-1 w-full rounded-xl bg-gray-50 px-3 py-2.5 text-sm" />
+                                            </label>;
+                                        })}
                                         <div>
                                             <label className="text-[10px] text-gray-400 mb-0.5 block">Día Corte</label>
                                             <input type="number" value={form.cutoffDay} onChange={e => setForm({ ...form, cutoffDay: e.target.value })} placeholder="15" className="w-full bg-gray-50 rounded-xl px-3 py-2.5 text-sm font-medium outline-none" />
@@ -601,7 +614,7 @@ export default function CreditCards() {
                                     {saving ? 'Guardando...' : editId ? 'Actualizar Tarjeta' : '+ Agregar Tarjeta'}
                                 </button>
                                 {editId && (
-                                    <button onClick={() => { handleDelete(editId); setShowForm(false); setEditId(null); }} className="w-full text-red-500 font-bold py-3 rounded-2xl bg-red-50 active:scale-[0.98] transition-transform">
+                                    <button disabled={saving} onClick={() => handleDelete(editId)} className="w-full text-red-500 font-bold py-3 rounded-2xl bg-red-50 active:scale-[0.98] transition-transform">
                                         Eliminar Tarjeta
                                     </button>
                                 )}
@@ -613,7 +626,7 @@ export default function CreditCards() {
                 {/* ══════════ PAYMENT MODAL ══════════ */}
                 {paymentCard && (
                     <div className="fixed inset-0 z-50 flex items-end justify-center">
-                        <div className="absolute inset-0 bg-black/40 backdrop-blur-sm" onClick={() => setPaymentCard(null)} />
+                        <div className="absolute inset-0 bg-black/40 backdrop-blur-sm" onClick={() => !processingPayment && setPaymentCard(null)} />
                         <div className="relative w-full max-w-md bg-white rounded-t-[32px] p-6 pb-8 animate-in slide-in-from-bottom duration-300">
                             <div className="w-12 h-1.5 bg-gray-200 rounded-full mx-auto mb-5" />
                             <div className="flex items-center justify-between mb-4">
@@ -621,20 +634,20 @@ export default function CreditCards() {
                                     <p className="text-xs font-bold text-gray-500 uppercase tracking-wider">Pago a</p>
                                     <p className="text-lg font-extrabold text-gray-900">{paymentCard.name}</p>
                                 </div>
-                                <button onClick={() => setPaymentCard(null)} className="w-8 h-8 rounded-full bg-gray-100 flex items-center justify-center">
+                                <button aria-label="Cerrar pago" disabled={processingPayment} onClick={() => setPaymentCard(null)} className="w-8 h-8 rounded-full bg-gray-100 flex items-center justify-center">
                                     <span className="material-symbols-rounded text-gray-400">close</span>
                                 </button>
                             </div>
 
                             <div className="flex bg-gray-100 rounded-2xl p-1 mb-4">
                                 <button
-                                    onClick={() => setPaymentCurrency('DOP')}
+                                    disabled={processingPayment} aria-pressed={paymentCurrency === 'DOP'} onClick={() => { if (paymentCurrency !== 'DOP') { setPaymentCurrency('DOP'); setPaymentAmount(''); setNotice(''); } }}
                                     className={`flex-1 py-2.5 rounded-xl text-xs font-bold transition-all ${paymentCurrency === 'DOP' ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-400'}`}
                                 >
                                     DOP
                                 </button>
                                 <button
-                                    onClick={() => setPaymentCurrency('USD')}
+                                    disabled={processingPayment} aria-pressed={paymentCurrency === 'USD'} onClick={() => { if (paymentCurrency !== 'USD') { setPaymentCurrency('USD'); setPaymentAmount(''); setNotice(''); } }}
                                     className={`flex-1 py-2.5 rounded-xl text-xs font-bold transition-all ${paymentCurrency === 'USD' ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-400'}`}
                                 >
                                     USD
@@ -647,7 +660,7 @@ export default function CreditCards() {
                                     <span className="text-sm font-bold text-gray-500">{paymentCurrencyLabel}</span>
                                     <input
                                         type="number"
-                                        value={paymentAmount}
+                                        disabled={processingPayment} value={paymentAmount}
                                         onChange={(e) => setPaymentAmount(e.target.value)}
                                         placeholder="0"
                                         className="flex-1 bg-transparent text-sm font-semibold outline-none"
