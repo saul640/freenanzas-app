@@ -1,13 +1,14 @@
 import { FieldValue, FieldPath } from 'firebase-admin/firestore';
 import { hash } from './oauth.js';
 import { redactSensitiveText } from './accounting-domain.js';
+import { period, loanPaid } from '../calendar.js';
 const fields = {
-  transactions: ['type', 'amount', 'category', 'categoryId', 'categoryLabel', 'date', 'monthKey', 'note', 'merchant', 'metodoPago', 'estado', 'status', 'timestamp', 'currency', 'pagos_abonados', 'sourceType', 'sourceId', 'paymentStatus','schemaVersion','version','operationType','amountDecimal','amountMinor','moneyScale','time','concept','paymentMethod','accountId','cardId','sourceAccountId','destinationAccountId','sourceRow','evidence','allocations','relations','accountingEffect','balanceEffects','reversedBy'],
+  transactions: ['type', 'amount', 'category', 'categoryId', 'categoryLabel', 'date', 'monthKey', 'note', 'merchant', 'metodoPago', 'estado', 'status', 'timestamp', 'currency', 'pagos_abonados', 'sourceType', 'sourceId', 'paymentStatus','paymentSourceType','paymentSourceId','paymentSourceMonth','dueDate','interestMinor','principalMinor','tarjetaCreditoId','schemaVersion','version','operationType','amountDecimal','amountMinor','moneyScale','time','concept','paymentMethod','accountId','cardId','sourceAccountId','destinationAccountId','sourceRow','evidence','allocations','relations','accountingEffect','balanceEffects','reversedBy'],
   categories: ['name', 'type', 'icon', 'color'],
-  budgets: ['monthKey', 'categoryId', 'limit', 'globalLimit', 'categoryLimits'],
-  loans: ['nombrePrestamo', 'montoTotalAcordado', 'balancePendiente', 'tasaInteres', 'cuotaMensual', 'diaDePago', 'pagadoEsteMes'],
+  budgets: ['currency', 'monthKey', 'categoryId', 'limit', 'globalLimit', 'categoryLimits'],
+  loans: ['nombrePrestamo', 'montoTotalAcordado', 'balancePendiente', 'tasaInteres', 'cuotaMensual', 'diaDePago', 'pagadoEsteMes','paidPeriod','currency'],
   creditCards: ['name', 'limitDOP', 'limitUSD', 'limitePesos', 'limiteDolares', 'balanceDOP', 'balanceUSD', 'balanceALaFecha', 'balance', 'limit'],
-  recurring: ['name', 'nombre', 'amount', 'monto', 'category', 'diaDePago', 'frequency', 'active', 'paid', 'pagadoEsteMes', 'paidMonths', 'startDate', 'pagos_abonados', 'isDeleted', 'type', 'cardId'],
+  recurring: ['name', 'nombre', 'amount', 'monto', 'category', 'diaDePago', 'frequency', 'active', 'paid', 'pagadoEsteMes', 'paidMonths', 'startDate', 'pagos_abonados', 'isDeleted', 'type', 'cardId','currency','advancePeriod'],
 };
 const safeValue = (value,key) => {
   if(['name','note','merchant','category','categoryLabel','concept','reference','documentReference','reason','voidReason','correctionReason','details','location','operator'].includes(key)&&typeof value==='string')return redactSensitiveText(value).slice(0,1000);
@@ -40,6 +41,12 @@ export function financeRepository(db) {
       const docs = snap.docs.slice(0, limit);
       const items = docs.filter(d => kind !== 'recurring' || !d.data().isDeleted).map(d => {
         const data = d.data();
+        if (kind === 'loans') data.pagadoEsteMes = loanPaid(data, period());
+        if (kind === 'transactions' && !data.schemaVersion) {
+          if (data.paymentSourceType === 'credit_card') data.operationType = 'card_payment';
+          data.version = data.appRevision || 0;
+          if (Number.isSafeInteger(data.amountMinor)) data.moneyScale = 2;
+        }
         const keys = fields[kind].filter(k => data[k] !== undefined);
         const truncatedFields = keys.filter(k => wasTruncated(data[k]));
         return { id: d.id, ...Object.fromEntries(keys.map(k => [k, safeValue(data[k],k)])),
@@ -52,6 +59,7 @@ export function financeRepository(db) {
       const ref = db.collection('transactions').doc(`mcp_${operationId}`);
       const fingerprint = hash(JSON.stringify(data));
       return db.runTransaction(async tx => {
+        if ((await tx.get(db.collection('accountClosures').doc(uid))).exists) throw new Error('Account closing');
         const existing = (await tx.get(ref)).data();
         if (existing) {
           if (existing.userId !== uid || existing.mcpFingerprint !== fingerprint) throw new Error('Idempotency conflict');

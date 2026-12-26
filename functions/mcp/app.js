@@ -28,6 +28,7 @@ export function createMcpApp({ store, verifyIdentity, checkUser, repository, led
     const key = hash(req.ip || req.socket.remoteAddress || 'unknown');
     try {
       if (!await store.rateLimit(key, 120)) return res.set('Retry-After','60').status(429).json({ error: 'rate_limit_exceeded' });
+      if (req.aborted || res.destroyed) return;
       next();
     } catch { res.set('Retry-After','5').status(503).json({ error: 'temporarily_unavailable' }); }
   });

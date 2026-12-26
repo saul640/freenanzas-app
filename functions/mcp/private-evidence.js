@@ -18,6 +18,7 @@ export function privateEvidenceRepository(db, { now = Date.now } = {}) {
       const blobRef = db.collection('users').doc(uid).collection('evidenceCopies').doc(sha256);
       const sourceRef = db.collection('users').doc(uid).collection('evidenceSources').doc(fingerprint(['storage', reference]));
       await db.runTransaction(async t => {
+        check(!(await t.get(db.collection('accountClosures').doc(uid))).exists, 'ACCOUNT_CLOSING');
         const blob = await t.get(blobRef), source = await t.get(sourceRef);
         if (blob.exists || source.exists) {
           check(blob.exists && source.exists && blob.data().userId === uid && blob.data().text === text && source.data().verificationMethod === method && source.data().sha256 === sha256 && source.data().verified === true, 'PRIVATE_COPY_CONFLICT');

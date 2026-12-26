@@ -10,7 +10,8 @@
   },
   "functions": {
     "source": "functions",
-    "runtime": "nodejs22"
+    "runtime": "nodejs22",
+    "ignore": ["node_modules", ".git", "*.log", "test-*.mjs", "**/*.test.js", "mcp/test-support-memory.js", "mcp/oauth-test-store.js", "scripts", ".env*"]
   },
   "hosting": {
     "site": "freenanzas-app",

@@ -15,6 +15,17 @@ service firebase.storage {
       allow write: if isValidAvatar(fileName);
     }
 
+    match /transaction-receipts/{uid}/{requestId}/{fileName} {
+      function isOwner() {
+        return request.auth != null && request.auth.uid == uid;
+      }
+      allow get: if isOwner();
+      allow create: if isOwner() && resource == null && requestId.matches('[A-Za-z0-9_-]{20,100}')
+        && fileName.matches('[a-zA-Z0-9._-]{1,100}') && !fileName.matches('.*[.][.].*')
+        && request.resource.size > 0 && request.resource.size <= 10 * 1024 * 1024
+        && request.resource.contentType in ['image/jpeg','image/png','image/webp','application/pdf'];
+    }
+
     match /{allPaths=**} {
       allow read, write: if false;
     }

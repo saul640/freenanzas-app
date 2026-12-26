@@ -18,6 +18,7 @@ export const mcpGateway = onRequest({ region: 'us-central1', maxInstances: 10, t
     handler = createMcpApp({ origin, store: firestoreStore(db), repository: financeRepository(db), privateEvidence: process.env.MCP_PRIVATE_EVIDENCE_ENABLED==='true' ? privateEvidenceRepository(db) : undefined, ledger: accountingRepository(db,{enabled:process.env.MCP_ACCOUNTING_ENABLED==='true'}),
       verifyIdentity: token => getAuth().verifyIdToken(token, true),
       checkUser: async (uid, authTime) => {
+        if ((await db.collection('accountClosures').doc(uid).get()).exists) throw new OAuthError('invalid_token', 401);
         const user = await getAuth().getUser(uid);
         if (!Number.isFinite(authTime) || user.disabled || Math.floor(Date.parse(user.tokensValidAfterTime) / 1000) > authTime) throw new OAuthError('invalid_token', 401);
       },

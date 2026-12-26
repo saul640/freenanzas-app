@@ -8,7 +8,8 @@
   },
   "scripts": {
     "lint": "node --check index.js && node --check quickTransaction.js && node --check csvImports.js",
-    "test": "node --test test-quick-transaction.mjs test-csv-import.mjs",
+    "test": "node --test test-quick-transaction.mjs test-csv-import.mjs test-access.mjs",
+    "test:emulators": "node --test test-finance-emulator.mjs test-service-emulator.mjs test-mcp-emulator.mjs ../src/utils/access.emulator.mjs",
     "test:mcp": "node --test mcp/*.test.js",
     "lint:mcp": "node --check mcp/oauth.js && node --check mcp/store.js && node --check mcp/tools.js && node --check mcp/repository.js && node --check mcp/app.js && node --check mcp/index.js && node --check mcp/accounting-domain.js && node --check mcp/accounting-repository.js && node --check mcp/accounting-tools.js"
   },

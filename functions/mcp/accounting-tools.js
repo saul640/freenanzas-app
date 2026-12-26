@@ -16,8 +16,8 @@ export function registerAccountingTools(server,{identity,repository,origin,audit
     annotations:{readOnlyHint:!scopes.some(s=>s.endsWith(':write')),destructiveHint:false,idempotentHint:true,openWorldHint:false},
     _meta:{securitySchemes:[{type:'oauth2',scopes}]}},async args=>{
       const denied=needScopes(identity,scopes,origin);if(denied)return denied;
-      try{const data=await fn(args);try{await audit({tool:name,outcome:'success',grantId:identity.grantId});}catch{}return response(data);}
-      catch(e){try{await audit({tool:name,outcome:'error',grantId:identity.grantId});}catch{}return {isError:true,content:[{type:'text',text:JSON.stringify({error:{code:e instanceof DomainError?e.code:'WRITE_UNCERTAIN',message:e instanceof DomainError?e.message:'Consulta get_request_status con el requestId antes de reintentar.',...(args.requestId?{requestId:args.requestId,recovery:'get_request_status'}:{})}})}]};}
+      try{const data=await fn(args);try{await audit({tool:name,outcome:'success',grantId:identity.grantId});}catch{ /* Audit transport must not alter a committed result. */ }return response(data);}
+      catch(e){try{await audit({tool:name,outcome:'error',grantId:identity.grantId});}catch{ /* Audit transport must not alter a committed result. */ }return {isError:true,content:[{type:'text',text:JSON.stringify({error:{code:e instanceof DomainError?e.code:'WRITE_UNCERTAIN',message:e instanceof DomainError?e.message:'Consulta get_request_status con el requestId antes de reintentar.',...(args.requestId?{requestId:args.requestId,recovery:'get_request_status'}:{})}})}]};}
     });
   register('get_transaction','Consulta una operación propia por ID; un registro heredado sin moneda explícita se devuelve como no conciliado.',z.object({transactionId:id}).strict(),['transactions:read'],a=>repository.get(identity.uid,a.transactionId));
   register('get_request_status','Recupera si un requestId ya se confirmó. Consulta esto tras errores o timeouts antes de repetir la escritura.',z.object({requestId:uuid}).strict(),['transactions:read'],a=>repository.requestStatus(identity.uid,a.requestId));

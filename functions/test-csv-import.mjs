@@ -48,7 +48,7 @@ test('normaliza dueño, moneda, importes, fechas y rechaza transferencias o fila
   assert.equal(batch.rows[0].amount, 12);
   assert.equal(batch.rows[0].rowFingerprint.length, 64);
   for (const input of [
-    validInput({ rows: [{ ...validInput().rows[0], currency: 'USD' }] }),
+    validInput({ rows: [{ ...validInput().rows[0], currency: 'XYZ' }] }),
     validInput({ rows: [{ ...validInput().rows[0], date: '2026-02-30' }] }),
     validInput({ rows: [{ ...validInput().rows[0], type: 'transfer' }] }),
     validInput({ rows: [{ ...validInput().rows[0], rowKey: 'bad' }] }),

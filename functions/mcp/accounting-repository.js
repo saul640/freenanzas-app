@@ -1,3 +1,4 @@
+import { loanPaid, occurrences } from '../calendar.js';
 import { verifyPrivateCopy } from './private-evidence.js';
 import { FieldPath, FieldValue } from 'firebase-admin/firestore';
 import { normalizeOperation, statementEffects, fingerprint, canonical, DomainError, transitionAllowed, SafeText, EvidenceInput, redactSensitiveText } from './accounting-domain.js';
@@ -6,12 +7,12 @@ const assert = (ok, code, message) => { if (!ok) throw new DomainError(code, mes
 const clean = value => Object.fromEntries(Object.entries(value).filter(([,v]) => v !== undefined));
 const idOK = value => typeof value === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(value);
 const textKey = value => String(value || '').normalize('NFKC').toLocaleLowerCase('es').replace(/[^\p{L}\p{N}]/gu, '');
+const revisionOf = data => data.schemaVersion === 2 ? data.version : data.appRevision || 0;
 const active = o => !['voided'].includes(o.status);
-const sameMoney = (a,b) => a.currency === b.currency && a.amountMinor === b.amountMinor;
 const publicRecord = (id, d) => {
   if (!d) return null;
-  const keys = ['schemaVersion','version','operationType','type','amount','amountDecimal','amountMinor','moneyScale','currency','date','time','monthKey','merchant','category','concept','paymentMethod','status','accountId','cardId','sourceAccountId','destinationAccountId','ownTransfer','reference','linkedOperationId','adjustmentDirection','evidence','sourceRow','sourceRows','allocations','relations','accountingEffect','balanceEffects','reversedBy','commitmentLinks','voidReason','correctionReason','note','metodoPago','estado','paymentSourceType','paymentSourceId','paymentStatus'];
-  return { id, ...Object.fromEntries(keys.filter(k=>d[k]!==undefined).map(k=>[k,['note','merchant','category','categoryLabel','concept','reference','voidReason','correctionReason'].includes(k)?redactSensitiveText(d[k]):d[k]])), ...(d.schemaVersion!==2?{version:0,legacy:true,currencyVerification:d.currency?'explicit':'unknown',requiresReconciliation:true}:{}) };
+  const keys = ['schemaVersion','version','operationType','type','amount','amountDecimal','amountMinor','moneyScale','currency','date','time','monthKey','merchant','category','concept','paymentMethod','status','accountId','cardId','sourceAccountId','destinationAccountId','ownTransfer','reference','linkedOperationId','adjustmentDirection','evidence','sourceRow','sourceRows','allocations','relations','accountingEffect','balanceEffects','reversedBy','commitmentLinks','voidReason','correctionReason','note','metodoPago','estado','paymentSourceType','paymentSourceId','paymentStatus','paymentSourceMonth','tarjetaCreditoId','dueDate','interestMinor','principalMinor'];
+  return { id, ...(d.paymentSourceType === 'credit_card' ? {operationType:'card_payment'} : {}), ...Object.fromEntries(keys.filter(k=>d[k]!==undefined).map(k=>[k,['note','merchant','category','categoryLabel','concept','reference','voidReason','correctionReason'].includes(k)?redactSensitiveText(d[k]):d[k]])), ...(d.schemaVersion!==2?{version:revisionOf(d),...(Number.isSafeInteger(d.amountMinor)?{moneyScale:2}:{}),legacy:true,currencyVerification:d.currency?'explicit':'unknown',requiresReconciliation:true}:{}) };
 };
 export function accountingRepository(db, { now = Date.now, enabled = false } = {}) {
   const txRef = id => { assert(idOK(id),'INVALID_ID','ID de operación inválido'); return db.collection('transactions').doc(id); };
@@ -35,6 +36,7 @@ export function accountingRepository(db, { now = Date.now, enabled = false } = {
   async function commit(uid, requestId, payload, build) {
     requireEnabled(); const key=requestRef(uid,requestId),hash=fingerprint(payload);
     const result=await db.runTransaction(async t=>{
+      assert(!(await t.get(db.collection('accountClosures').doc(uid))).exists,'ACCOUNT_CLOSING','La cuenta está en proceso de cierre');
       const saved=await t.get(key);
       if(saved.exists) {assert(saved.data().fingerprint===hash,'IDEMPOTENCY_CONFLICT','requestId reutilizado con contenido distinto');return {...saved.data().result,replayed:true};}
       const plan=await build(t);
@@ -66,7 +68,7 @@ export function accountingRepository(db, { now = Date.now, enabled = false } = {
     const q=db.collection('transactions').where('userId','==',uid).where('date','==',o.date).limit(101);
     const snap=await t.get(q);assert(snap.size<=100,'RECONCILIATION_REQUIRED','Demasiados movimientos en esta fecha; acota la conciliación antes de crear');
     const matches=snap.docs.filter(d=>d.id!==excludeId&&active(d.data())).filter(d=>{
-      const v=d.data();const amount=v.amountMinor? v.amountMinor===o.amountMinor : Number(v.amount)===o.amount;
+      const v=d.data();const amount=v.amountMinor!=null ? String(v.amountMinor)===o.amountMinor : Number(v.amount)===o.amount;
       const currency=!v.currency||v.currency===o.currency;
       if(v.time&&o.time&&v.time!==o.time)return false;
       if(v.reference&&o.reference&&textKey(v.reference)!==textKey(o.reference))return false;
@@ -124,7 +126,9 @@ export function accountingRepository(db, { now = Date.now, enabled = false } = {
     const o=normalizeOperation({...operation,requestId});assert(o.operationType!=='reversal','USE_REVERSE_TOOL','Los reversos requieren su herramienta específica');
     const ref=txRef(transactionId);
     return commit(uid,requestId,{action:'correct',transactionId,expectedVersion,operation:o,reason},async t=>{
-      const before=owner(uid,await t.get(ref));assert(!before.commitmentLinks?.length,'LINKED_PAYMENT_RECONCILIATION_REQUIRED','Un pago vinculado se corrige mediante reverso documentado y registro nuevo, o revalidación de su vínculo');assert((before.version||0)===expectedVersion,'VERSION_CONFLICT','La operación cambió; vuelve a consultarla');assert(!['reversed','voided'].includes(before.status),'FINAL_STATE','No se corrige una operación revertida o anulada');
+      const before=owner(uid,await t.get(ref));assert(!before.automaticPayment && !before.tarjetaCreditoId && !before.paymentSourceType && !before.importBatchId,
+        'LINKED_PAYMENT_RECONCILIATION_REQUIRED','Corrige el pago, tarjeta o lote en Freenanzas para mantener sus saldos y el historial');
+      assert(!before.commitmentLinks?.length,'LINKED_PAYMENT_RECONCILIATION_REQUIRED','Un pago vinculado se corrige mediante reverso documentado y registro nuevo, o revalidación de su vínculo');assert(revisionOf(before)===expectedVersion,'VERSION_CONFLICT','La operación cambió; vuelve a consultarla');assert(!['reversed','voided'].includes(before.status),'FINAL_STATE','No se corrige una operación revertida o anulada');
       assert(SafeText(160).min(10).safeParse(reason).success,'INVALID_REASON','Explica la corrección sin credenciales ni datos personales innecesarios');
       if(before.schemaVersion===2){
         assert(transitionAllowed(before.status,o.status),'INVALID_TRANSITION','Cambio de estado no permitido');
@@ -140,8 +144,15 @@ export function accountingRepository(db, { now = Date.now, enabled = false } = {
       assert(!newIndex.exists||newIndex.data().transactionIds.every(id=>id===transactionId),'DUPLICATE_CANDIDATE','La corrección duplica otra huella');
       let sourceLink;
       if(o.source){sourceLink=sourceRef(uid,o.source);const mapping=await t.get(sourceLink);assert(!mapping.exists||mapping.data().transactionId===transactionId,'SOURCE_ALREADY_IMPORTED','La fila ya está vinculada a otra operación');}
-      const version=expectedVersion+1;const {source:_source,...base}=o;const after=clean({...before,...base,sourceRow:before.sourceRow||o.source||null,version,correctionReason:reason,accountingEffect:effect(o),balanceEffects:postings(o),updatedAt:now()});
-      const writes=[...(before.schemaVersion!==2?[snapshotWrite(ref,0,requestId,null,before,'legacy_snapshot')]:[]),t=>t.set(ref,after),snapshotWrite(ref,version,requestId,before,after,'correct')];
+      const version=expectedVersion+1;
+      const {source:_source,...base}=o;
+      // A correction is a complete operation. Retain metadata and snapshots,
+      // but remove optional fields that no longer describe the replacement.
+      const metadata={...before};
+      for(const key of ['time','accountId','cardId','sourceAccountId','destinationAccountId','ownTransfer',
+        'reference','linkedOperationId','adjustmentDirection','allocations','relations','appRevision']) delete metadata[key];
+      const after=clean({...metadata,...base,sourceRow:before.sourceRow||o.source||null,version,correctionReason:reason,accountingEffect:effect(o),balanceEffects:postings(o),updatedAt:now()});
+      const writes=[...(before.schemaVersion!==2?[snapshotWrite(ref,expectedVersion,requestId,null,before,'legacy_snapshot')]:[]),t=>t.set(ref,after),snapshotWrite(ref,version,requestId,before,after,'correct')];
       if(oldDr.path!==newDr.path)writes.push(t=>t.set(oldDr,{transactionIds:(oldIndex.data()?.transactionIds||[]).filter(id=>id!==transactionId),updatedAt:now()}));
       writes.push(t=>t.set(newDr,{transactionIds:[transactionId],updatedAt:now()}));
       if(sourceLink)writes.push(t=>t.set(sourceLink,{...o.source,transactionId,fingerprint:fingerprint(o),state:'imported',updatedAt:now()}));
@@ -206,11 +217,11 @@ export function accountingRepository(db, { now = Date.now, enabled = false } = {
     });
   }
 
-  async function batch(uid,id) {assert(/^[a-f0-9]{64}$/.test(id),'INVALID_ID','ID de lote inválido');const s=await userCol(uid,'importBatches').doc(id).get();assert(s.exists&&s.data().userId===uid,'NOT_FOUND','Lote no accesible');return {batchId:id,...s.data()};}
+  async function batch(uid,id) {assert(/^[a-f0-9]{64}$/.test(id),'INVALID_ID','ID de lote inválido');const s=await userCol(uid,'importBatches').doc(id).get();assert(s.exists&&s.data().userId===uid&&s.data().sourceType!=='csv','NOT_FOUND','Lote no accesible');return {batchId:id,...s.data()};}
   async function approve(uid,{batchId,expectedVersion,digest,rowIds}) {
     requireEnabled();assert(Array.isArray(rowIds)&&rowIds.length>0&&new Set(rowIds).size===rowIds.length,'INVALID_SELECTION','Selecciona filas únicas');
     const ref=userCol(uid,'importBatches').doc(batchId);
-    await db.runTransaction(async t=>{const s=await t.get(ref);assert(s.exists&&s.data().userId===uid,'NOT_FOUND','Lote no accesible');const b=s.data();assert(b.version===expectedVersion&&b.digest===digest,'VERSION_CONFLICT','La vista previa cambió');assert(rowIds.every(id=>b.rows.some(r=>r.rowId===id&&r.status==='ready')),'UNRESOLVED_ROWS','No se aprueban filas ambiguas o duplicadas');for(const id of rowIds){const row=b.rows.find(r=>r.rowId===id);if(row.operation?.sourceRows?.length)assert(row.operation.sourceRows.every(s=>rowIds.includes(s.rowId)),'GROUP_APPROVAL_REQUIRED','Aprueba juntas las filas que componen una misma transferencia');}
+    await db.runTransaction(async t=>{const s=await t.get(ref);assert(s.exists&&s.data().userId===uid&&s.data().sourceType!=='csv','NOT_FOUND','Lote no accesible');const b=s.data();assert(b.version===expectedVersion&&b.digest===digest,'VERSION_CONFLICT','La vista previa cambió');assert(rowIds.every(id=>b.rows.some(r=>r.rowId===id&&r.status==='ready')),'UNRESOLVED_ROWS','No se aprueban filas ambiguas o duplicadas');for(const id of rowIds){const row=b.rows.find(r=>r.rowId===id);if(row.operation?.sourceRows?.length)assert(row.operation.sourceRows.every(s=>rowIds.includes(s.rowId)),'GROUP_APPROVAL_REQUIRED','Aprueba juntas las filas que componen una misma transferencia');}
       t.update(ref,{approvedRows:rowIds,approvalDigest:digest,approvedAt:now(),approvalExpiresAt:now()+15*60000,status:'approved',version:b.version+1});});
     return batch(uid,batchId);
   }
@@ -228,7 +239,7 @@ export function accountingRepository(db, { now = Date.now, enabled = false } = {
     requireEnabled();assert(['same_payment','tax_components','duplicate_documents'].includes(kind)&&transactionIds.length>=2&&transactionIds.length<=10&&new Set(transactionIds).size===transactionIds.length,'INVALID_GROUP','Grupo de conciliación inválido');
     const groupId=fingerprint([uid,requestId]),gr=userCol(uid,'reconciliationGroups').doc(groupId);
     return commit(uid,requestId,{action:'reconcile',transactionIds,expectedVersions,evidence,kind},async t=>{
-      const records=[];for(const id of transactionIds){const d=owner(uid,await t.get(txRef(id)));assert((d.version||0)===expectedVersions[id],'VERSION_CONFLICT','Un componente cambió');records.push({id,...d});}
+      const records=[];for(const id of transactionIds){const d=owner(uid,await t.get(txRef(id)));assert(revisionOf(d)===expectedVersions[id],'VERSION_CONFLICT','Un componente cambió');records.push({id,...d});}
       assert(records.every(r=>r.currency&&r.currency===records[0].currency),'CURRENCY_UNCONFIRMED','Confirma moneda de todos los componentes sin inferirla del perfil');
       assert(records.every(r=>r.date===records[0].date),'DATE_MISMATCH','No vincules movimientos de fechas diferentes por importe');
       const parsed=evidence.map(e=>EvidenceInput.parse(e));
@@ -247,6 +258,13 @@ export function accountingRepository(db, { now = Date.now, enabled = false } = {
       const c=await t.get(cr);assert(c.exists&&(!c.data().userId||c.data().userId===uid),'NOT_FOUND','Compromiso no accesible');assert(fingerprint(c.data())===expectedCommitmentFingerprint,'VERSION_CONFLICT','El compromiso cambió');const d=c.data();
       if(d.cardId)assert(before.cardId===d.cardId,'PAYEE_MISMATCH','El pago no corresponde a la tarjeta vinculada al compromiso');
       assert(d.currency&&d.currency===before.currency,'CURRENCY_UNCONFIRMED','La moneda del compromiso debe estar explícita y coincidir; no se infiere del perfil');assert(before.monthKey===period,'PERIOD_MISMATCH','Confirma la correspondencia del periodo; no se deduce de un evento pasado');
+      assert(!d.isDeleted && d.active !== false,'INVALID_COMMITMENT','El compromiso ya no está activo');
+      if (kind === 'loans') assert(!loanPaid(d,period),'COMMITMENT_ALREADY_LINKED','La cuota ya consta pagada en la aplicación');
+      else {
+        const dates=occurrences(d,period);
+        assert(dates.length===1,'RECONCILIATION_REQUIRED','Confirma cada vencimiento semanal o quincenal en Freenanzas');
+        assert(!dates[0].paid && !dates[0].paidAmount,'COMMITMENT_ALREADY_LINKED','El vencimiento ya tiene pagos en la aplicación');
+      }
       const due=String(kind==='loans'?d.cuotaMensual:d.amount);const match=/^(0|[1-9]\d*)(?:\.(\d+))?$/.exec(due);assert(match&&(!match[2]||match[2].length<=before.moneyScale),'RECONCILIATION_REQUIRED','El importe del compromiso requiere conciliación');
       const minor=BigInt(match[1])*10n**BigInt(before.moneyScale)+BigInt((match[2]||'').padEnd(before.moneyScale,'0')||'0');assert(minor>0n&&String(minor)===(allocationIndex===undefined?before.amountMinor:(()=>{const a=before.allocations?.[allocationIndex];assert(a,'INVALID_ALLOCATION','Asignación no accesible');const [w,f='']=a.amount.split('.');return String(BigInt(w)*10n**BigInt(before.moneyScale)+BigInt(f.padEnd(before.moneyScale,'0')||'0'));})()),'AMOUNT_MISMATCH','El enlace exige un pago completo exacto; pagos parciales requieren conciliación');
       assert((before.evidence||[]).some(e=>['settlement','statement','receipt','manual_confirmation'].includes(e.kind)&&(!e.assertedStatus||e.assertedStatus==='settled')),'EVIDENCE_REQUIRED','La programación no es evidencia de pago');await refs(t,uid,before);
@@ -275,6 +293,8 @@ export function accountingRepository(db, { now = Date.now, enabled = false } = {
       for(const doc of s.docs.slice(0,limit).filter(d=>!d.data().isDeleted&&(!d.data().userId||d.data().userId===uid))){
         const d=doc.data();const fields=kind==='loans'?['nombrePrestamo','cuotaMensual','currency','diaDePago']:['name','amount','currency','startDate','diaDePago','active'];
         const item={id:doc.id,kind,commitmentFingerprint:fingerprint(d),...Object.fromEntries(fields.filter(k=>d[k]!==undefined).map(k=>[k,typeof d[k]==='string'?redactSensitiveText(d[k]):d[k]])),paymentState:'unverified',explanation:'Una fecha o programación no demuestra pago ni deuda vigente'};
+        if(period && kind==='loans')item.appPaymentRecorded=loanPaid(d,period);
+        if(period && kind==='recurring')item.schedule=occurrences(d,period).map(x=>({dueDate:x.date,amount:x.amount,appPaymentRecorded:x.paid,appPaidAmount:x.paidAmount}));
         if(period){const ls=await userCol(uid,'commitmentPayments').doc(fingerprint([kind,doc.id,period])).get();if(ls.exists){try{const op=await get(uid,ls.data().transactionId);item.linkedTransactionId=op.id;const link=ls.data();const current=fingerprint({operationType:op.operationType,amountMinor:op.amountMinor,currency:op.currency,monthKey:op.monthKey,cardId:op.cardId,allocations:op.allocations||null});
           item.paymentState=op.status==='reversed'?'reversed_payment':op.status==='settled'&&['expense','card_payment'].includes(op.operationType)&&link.commitmentFingerprint===fingerprint(d)&&link.paymentFingerprint===current?'evidenced_payment':'needs_reconciliation';}catch{item.paymentState='unverified';}}}
         items.push(item);

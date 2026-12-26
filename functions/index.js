@@ -1,3 +1,7 @@
+import { needsVerification, isLegacyAccount } from './access.js';
+import { reserveAI, recordAIUsage } from './aiUsage.js';
+import { persistSubscription, processOnce, endBeforeDeletion, planFor, terminal } from './billing.js';
+import { applyFinanceCommand } from './finance.js';
 import { initializeApp } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
 import { FieldValue, Timestamp, getFirestore } from 'firebase-admin/firestore';
@@ -17,7 +21,7 @@ const geminiApiKey = defineSecret('GEMINI_API_KEY');
 const paypalClientId = defineSecret('PAYPAL_CLIENT_ID');
 const paypalSecret = defineSecret('PAYPAL_SECRET');
 const paypalWebhookId = defineSecret('PAYPAL_WEBHOOK_ID');
-const MODEL_NAME = 'gemini-2.5-flash';
+const MODEL_NAME = process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
 const PAYPAL_LIVE_API_BASE = 'https://api-m.paypal.com';
 const PAYPAL_SANDBOX_API_BASE = 'https://api-m.sandbox.paypal.com';
 const ALLOWED_CORS_ORIGINS = [
@@ -42,6 +46,7 @@ const getPaypalAccessToken = async () => {
 
     const response = await fetch(`${getPaypalApiBase()}/v1/oauth2/token`, {
         method: 'POST',
+        signal: AbortSignal.timeout(12000),
         headers: {
             Authorization: `Basic ${Buffer.from(`${clientId}:${secret}`).toString('base64')}`,
             'Content-Type': 'application/x-www-form-urlencoded',
@@ -61,6 +66,7 @@ const callPaypal = async (path, { method = 'GET', body } = {}) => {
     const accessToken = await getPaypalAccessToken();
     const response = await fetch(`${getPaypalApiBase()}${path}`, {
         method,
+        signal: AbortSignal.timeout(12000),
         headers: {
             Authorization: `Bearer ${accessToken}`,
             'Content-Type': 'application/json',
@@ -73,7 +79,7 @@ const callPaypal = async (path, { method = 'GET', body } = {}) => {
     const text = await response.text();
     const data = text ? JSON.parse(text) : null;
     if (!response.ok) {
-        throw new Error(`PayPal API request failed (${response.status}): ${text}`);
+        throw new Error('PayPal API request failed (' + response.status + ')');
     }
 
     return data;
@@ -120,39 +126,18 @@ const getSubscription = async (subscriptionId) => {
     return callPaypal(`/v1/billing/subscriptions/${encodeURIComponent(subscriptionId)}`);
 };
 
-const getPeriodEnd = (subscription) => {
-    const nextBillingTime = subscription?.billing_info?.next_billing_time;
-    if (!nextBillingTime) return null;
-
-    const date = new Date(nextBillingTime);
-    return Number.isNaN(date.getTime()) ? null : Timestamp.fromDate(date);
-};
-
 const assertActiveSubscription = (subscription) => {
     if (subscription?.status !== 'ACTIVE') {
         throw new HttpsError('failed-precondition', `PayPal devolvió estado ${subscription?.status || 'desconocido'}.`);
     }
 };
 
-const activateUserSubscription = async ({ userId, subscription, planType, eventId }) => {
-    const db = getFirestore();
-    const userRef = db.doc(`users/${userId}`);
-    const now = FieldValue.serverTimestamp();
-
-    await userRef.set({
-        isPro: true,
-        paypalSubscriptionId: subscription.id,
-        paypalStatus: subscription.status || 'ACTIVE',
-        planType,
-        currentPeriodEnd: getPeriodEnd(subscription),
-        cancelAtPeriodEnd: false,
+const activateUserSubscription = async ({ userId, subscription, eventId }) =>
+    persistSubscription(getFirestore(), { userId, subscription, eventId, activate: true, updates: {
+        isPro: true, planType: planFor(subscription), cancelAtPeriodEnd: false,
         subscriptionStartDate: subscription.start_time
-            ? Timestamp.fromDate(new Date(subscription.start_time))
-            : now,
-        subscriptionUpdatedAt: now,
-        lastPaypalWebhookEventId: eventId || null,
-    }, { merge: true });
-};
+            ? Timestamp.fromDate(new Date(subscription.start_time)) : FieldValue.serverTimestamp(),
+    } });
 
 const assertSubscriptionBelongsToUser = (subscription, uid) => {
     const { userId, planType } = parseCustomId(subscription?.custom_id);
@@ -163,17 +148,7 @@ const assertSubscriptionBelongsToUser = (subscription, uid) => {
     return { userId, planType };
 };
 
-const setUserSubscriptionStatus = async ({ userId, subscription, updates, eventId }) => {
-    const db = getFirestore();
-    await db.doc(`users/${userId}`).set({
-        paypalSubscriptionId: subscription.id,
-        paypalStatus: subscription.status || null,
-        currentPeriodEnd: getPeriodEnd(subscription),
-        subscriptionUpdatedAt: FieldValue.serverTimestamp(),
-        lastPaypalWebhookEventId: eventId || null,
-        ...updates,
-    }, { merge: true });
-};
+const setUserSubscriptionStatus = args => persistSubscription(getFirestore(), args);
 
 const getUserIdForSubscription = async (subscriptionId) => {
     const subscription = await getSubscription(subscriptionId);
@@ -216,7 +191,11 @@ const saveBillingReceipt = async ({ userId, subscription, event }) => {
     const receiptRef = getFirestore()
         .doc(`users/${userId}/billingReceipts/${paymentId}`);
 
-    await receiptRef.set({
+    const db = getFirestore();
+    await db.runTransaction(async t => {
+        const user = (await t.get(db.collection('users').doc(userId))).data();
+        if (!user || user.paypalSubscriptionId !== subscription.id || (await t.get(db.collection('accountClosures').doc(userId))).exists) return;
+        t.set(receiptRef, {
         provider: 'paypal',
         providerPaymentId: paymentId,
         paypalSubscriptionId: subscription.id,
@@ -229,7 +208,8 @@ const saveBillingReceipt = async ({ userId, subscription, event }) => {
         eventType: event.event_type || null,
         officialReceiptProvider: 'PayPal',
         updatedAt: FieldValue.serverTimestamp(),
-    }, { merge: true });
+        }, { merge: true });
+    });
 };
 
 const handleSubscriptionWebhook = async (event) => {
@@ -238,58 +218,23 @@ const handleSubscriptionWebhook = async (event) => {
     if (!subscriptionId) return;
 
     const subscription = await getSubscription(subscriptionId);
-    const { userId, planType } = parseCustomId(subscription.custom_id || resource.custom_id);
+    const { userId, planType } = parseCustomId(subscription.custom_id);
     if (!userId) {
         throw new Error(`Unable to map PayPal subscription ${subscriptionId} to a Firebase user.`);
     }
 
-    const effectivePlanType = planType || null;
-
-    switch (event.event_type) {
-        case 'BILLING.SUBSCRIPTION.ACTIVATED':
-        case 'BILLING.SUBSCRIPTION.RE-ACTIVATED':
-            assertActiveSubscription(subscription);
-            await activateUserSubscription({
-                userId,
-                subscription,
-                planType: effectivePlanType,
-                eventId: event.id,
-            });
-            break;
-        case 'BILLING.SUBSCRIPTION.CANCELLED':
-        case 'BILLING.SUBSCRIPTION.EXPIRED':
-            await setUserSubscriptionStatus({
-                userId,
-                subscription,
-                eventId: event.id,
-                updates: {
-                    isPro: false,
-                    cancelAtPeriodEnd: false,
-                },
-            });
-            break;
-        case 'BILLING.SUBSCRIPTION.SUSPENDED':
-            await setUserSubscriptionStatus({
-                userId,
-                subscription,
-                eventId: event.id,
-                updates: {
-                    cancelAtPeriodEnd: true,
-                },
-            });
-            break;
-        case 'BILLING.SUBSCRIPTION.PAYMENT.FAILED':
-            await setUserSubscriptionStatus({
-                userId,
-                subscription,
-                eventId: event.id,
-                updates: {
-                    paypalPaymentFailedAt: FieldValue.serverTimestamp(),
-                },
-            });
-            break;
-        default:
-            break;
+    // A delayed cancellation or activation event is never more authoritative
+    // than the provider's current resource.
+    const args = { userId, subscription, eventId: event.id };
+    if (event.event_type === 'BILLING.SUBSCRIPTION.PAYMENT.FAILED' && !terminal(subscription.status)) {
+        await setUserSubscriptionStatus({ ...args, updates: { paypalPaymentFailedAt: FieldValue.serverTimestamp(),
+            paypalStatus: 'PAYMENT_FAILED', cancelAtPeriodEnd: true } });
+    } else if (subscription.status === 'ACTIVE') {
+        await activateUserSubscription({ ...args, planType });
+    } else if (terminal(subscription.status)) {
+        await setUserSubscriptionStatus({ ...args, updates: { isPro: false, cancelAtPeriodEnd: false } });
+    } else if (subscription.status === 'SUSPENDED') {
+        await setUserSubscriptionStatus({ ...args, updates: { cancelAtPeriodEnd: true } });
     }
 };
 
@@ -300,108 +245,78 @@ const handlePaymentWebhook = async (event) => {
 
     const { userId, subscription } = await getUserIdForSubscription(subscriptionId);
 
-    switch (event.event_type) {
-        case 'PAYMENT.SALE.COMPLETED':
-            await saveBillingReceipt({ userId, subscription, event });
-            break;
-        case 'PAYMENT.SALE.REFUNDED':
-        case 'PAYMENT.SALE.REVERSED':
-        case 'PAYMENT.SALE.DENIED':
-            await saveBillingReceipt({ userId, subscription, event });
-            await getFirestore().doc(`users/${userId}`).set({
-                lastPaypalPaymentEventId: event.id || null,
-                lastPaypalPaymentEventType: event.event_type || null,
-                subscriptionUpdatedAt: FieldValue.serverTimestamp(),
-            }, { merge: true });
-            break;
-        default:
-            break;
+    if (!['PAYMENT.SALE.COMPLETED','PAYMENT.SALE.REFUNDED','PAYMENT.SALE.REVERSED','PAYMENT.SALE.DENIED'].includes(event.event_type)) return;
+    if (event.event_type === 'PAYMENT.SALE.COMPLETED' && subscription.status === 'ACTIVE') {
+        await activateUserSubscription({ userId, subscription, eventId: event.id });
     }
+    await saveBillingReceipt({ userId, subscription, event });
+    await setUserSubscriptionStatus({ userId, subscription, eventId: event.id, updates: {
+        lastPaypalPaymentEventId: event.id, lastPaypalPaymentEventType: event.event_type,
+    } });
 };
 
 const isValidPart = (part) => {
     if (!part || typeof part !== 'object' || Array.isArray(part)) return false;
-    if (typeof part.text === 'string') return true;
+    if (typeof part.text === 'string') return part.text.length <= 40000 && Object.keys(part).length === 1;
 
     const inlineData = part.inlineData;
     return Boolean(
         inlineData
         && typeof inlineData === 'object'
-        && typeof inlineData.data === 'string'
+        && Object.keys(part).length === 1 && Object.keys(inlineData).length === 2
+        && typeof inlineData.data === 'string' && inlineData.data.length <= 9000000
+        && inlineData.data.length % 4 === 0 && /^[A-Za-z0-9+/]+={0,2}$/.test(inlineData.data)
         && ['image/png', 'image/jpeg'].includes(inlineData.mimeType)
     );
 };
 
 const isValidContents = (contents) => (
     Array.isArray(contents)
-    && contents.length > 0
+    && contents.length === 1
     && contents.every((content) => (
         content
         && typeof content === 'object'
+        && Object.keys(content).every(k => k === 'parts' || k === 'role')
+        && (content.role === undefined || content.role === 'user')
         && Array.isArray(content.parts)
-        && content.parts.length > 0
+        && content.parts.length > 0 && content.parts.length <= 3
         && content.parts.every(isValidPart)
+        && content.parts.filter(part => part.inlineData).length <= 1
+        && content.parts.some(part => part.text?.trim())
+        && content.parts.reduce((n, part) => n + (part.text?.length || 0), 0) <= 40000
     ))
 );
 
-const USER_SUBCOLLECTIONS_TO_DELETE = [
-    'creditCards',
-    'recurring',
-    'categories',
-    'budgets',
-    'loans',
-    'importBatches',
-];
-
-const deleteQueryInPages = async (queryFactory, pageSize = 450) => {
-    while (true) {
-        const snapshot = await queryFactory(pageSize).get();
-        if (snapshot.empty) return;
-
-        const batch = snapshot.docs[0].ref.firestore.batch();
-        snapshot.docs.forEach((docSnapshot) => {
-            batch.delete(docSnapshot.ref);
-        });
-        await batch.commit();
-
-        if (snapshot.size < pageSize) return;
-    }
-};
-
-const deleteUserFirestoreData = async (uid) => {
+const deleteUserFirestoreData = async uid => {
     const db = getFirestore();
-
-    for (const subcollection of USER_SUBCOLLECTIONS_TO_DELETE) {
-        await deleteQueryInPages((pageSize) => (
-            db.collection('users').doc(uid).collection(subcollection).limit(pageSize)
-        ));
+    // Remove grants first. Access and refresh records reference the grant, and
+    // cannot authorize an operation after it disappears.
+    for (const [name, key] of [['mcp_grants','uid'], ['mcp_codes','uid'], ['transactions','userId']]) {
+        for (;;) {
+            const snapshot = await db.collection(name).where(key, '==', uid).limit(100).get();
+            if (snapshot.empty) break;
+            const batch = db.batch();
+            const nested = [];
+            for (const row of snapshot.docs) {
+                if (name === 'transactions' && row.get('schemaVersion') === 2) nested.push(row.ref);
+                else batch.delete(row.ref);
+            }
+            if (nested.length !== snapshot.size) await batch.commit();
+            for (let i = 0; i < nested.length; i += 8) {
+                await Promise.all(nested.slice(i,i+8).map(ref => db.recursiveDelete(ref)));
+            }
+        }
     }
-
-    await deleteQueryInPages((pageSize) => (
-        db.collection('transactions').where('userId', '==', uid).limit(pageSize)
-    ));
-
-    await db.doc(`users/${uid}`).delete();
+    // Covers nested evidence, import rows, plans and entries created by MCP.
+    await db.recursiveDelete(db.collection('users').doc(uid));
 };
 
-const deleteUserAvatarFiles = async (uid) => {
+const deleteUserAvatarFiles = async uid => {
     const bucket = getStorage().bucket();
-    const prefixes = [
-        `avatars/${uid}`,
-        `avatars/${uid}/`,
-    ];
-    const seen = new Set();
-
-    for (const prefix of prefixes) {
-        const [files] = await bucket.getFiles({ prefix });
-        const deletions = files
-            .filter((file) => !seen.has(file.name))
-            .map((file) => {
-                seen.add(file.name);
-                return file.delete({ ignoreNotFound: true });
-            });
-
-        await Promise.all(deletions);
+    const files = ['png','jpg','jpeg','webp'].map(ext => bucket.file('avatars/' + uid + '.' + ext));
+    await Promise.all(files.map(file => file.delete({ ignoreNotFound: true })));
+    for (const prefix of ['avatars/' + uid + '/', 'transaction-receipts/' + uid + '/']) {
+        await bucket.deleteFiles({prefix, force: true});
     }
 };
 
@@ -429,39 +344,66 @@ export const generateGeminiContent = onCall(
             throw new HttpsError('failed-precondition', 'Gemini no está configurado en el backend.');
         }
 
-        const url = `https://generativelanguage.googleapis.com/v1beta/models/${MODEL_NAME}:generateContent?key=${key}`;
-        const response = await fetch(url, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ contents }),
-        });
-
-        const body = await response.text();
-        let data;
-        try {
-            data = JSON.parse(body);
-        } catch {
-            data = null;
+        const component = request.data.component || (contents[0].parts.some(part => part.inlineData) ? 'ScannerIA' : 'SpendingAI');
+        if (contents[0].parts.some(part => part.inlineData) && component !== 'ScannerIA') {
+            throw new HttpsError('invalid-argument', 'Las imágenes solo se usan para escanear comprobantes.');
         }
-
-        if (!response.ok) {
-            const message = data?.error?.message || body || 'Error desconocido de Gemini.';
-            const safeMessage = response.status === 400 && message.includes('API key')
-                ? 'La clave de Gemini configurada en el backend no es válida.'
-                : message;
-            throw new HttpsError('internal', `Gemini API Error (${response.status}): ${safeMessage}`);
+        const uid = request.auth.uid;
+        const identity = await getAuth().getUser(uid);
+        const { usage, remaining } = await reserveAI(getFirestore(), uid, component, identity.metadata.creationTime);
+        const models = [...new Set([MODEL_NAME, 'gemini-3.1-flash-lite'])];
+        for (const model of models) {
+            const response = await fetch('https://generativelanguage.googleapis.com/v1beta/models/' + model + ':generateContent', {
+                method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
+                signal: AbortSignal.timeout(25000),
+                body: JSON.stringify({ contents, generationConfig: { maxOutputTokens: component === 'DailyInsightAI' ? 1024 : 4096 } }),
+            });
+            if (response.status === 404 || response.status === 503) continue;
+            if (response.status === 429) throw new HttpsError('resource-exhausted', 'El servicio de IA alcanzó su límite. Inténtalo más tarde.');
+            if (!response.ok) throw new HttpsError('failed-precondition', 'No pudimos procesar esta consulta.');
+            const data = await response.json();
+            await recordAIUsage(usage, model, data.usageMetadata).catch(() => console.warn('ai_usage_record_failed'));
+            const text = data.candidates?.[0]?.content?.parts?.filter(p => !p.thought).map(p => p.text).join('');
+            if (!text) throw new HttpsError('failed-precondition', 'No se pudo generar una respuesta. Revisa el contenido.');
+            return { text, modelUsed: model, remaining };
         }
+        throw new HttpsError('unavailable', 'El servicio de IA está temporalmente ocupado.');
+    },
+);
 
-        const text = data?.candidates?.[0]?.content?.parts?.[0]?.text;
-        if (!text) {
-            const finishReason = data?.candidates?.[0]?.finishReason;
-            if (finishReason === 'SAFETY') {
-                throw new HttpsError('failed-precondition', 'La imagen fue bloqueada por filtros de seguridad. Intenta con otra foto.');
-            }
-            throw new HttpsError('internal', 'Respuesta vacía de Gemini.');
+// Only reconcile the signed-in account, never a client-supplied UID or subscription.
+export const verifyAccountAccess = onCall(
+    { region: 'us-central1', cors: ALLOWED_CORS_ORIGINS, enforceAppCheck: true,
+      secrets: [paypalClientId, paypalSecret], timeoutSeconds: 60 },
+    async request => {
+        if (!request.auth) throw new HttpsError('unauthenticated', 'Debes iniciar sesión.');
+        const userId = request.auth.uid;
+        const db = getFirestore();
+        const ref = db.collection('users').doc(userId);
+        const previous = (await ref.get()).data();
+        if (!needsVerification(previous)) return { changed: false };
+        if (!previous.paypalSubscriptionId) {
+            const identity = await getAuth().getUser(userId);
+            return db.runTransaction(async t => {
+                const current = (await t.get(ref)).data();
+                if (!current || current.isPro != null || current.paypalStatus || current.paypalSubscriptionId
+                    || current.legacyPro != null || (await t.get(db.collection('accountClosures').doc(userId))).exists) return { changed: false };
+                t.update(ref, { legacyPro: isLegacyAccount(identity.metadata.creationTime) });
+                return { changed: true };
+            });
         }
-
-        return { text };
+        const subscription = await getSubscription(previous.paypalSubscriptionId);
+        assertSubscriptionBelongsToUser(subscription, userId);
+        if (subscription.id !== previous.paypalSubscriptionId) throw new HttpsError('failed-precondition', 'La suscripción cambió.');
+        const args = { userId, subscription };
+        const failed = Number(subscription.billing_info?.failed_payments_count) > 0;
+        if (subscription.status === 'ACTIVE' && !failed) {
+            return { changed: await activateUserSubscription(args) };
+        }
+        if (terminal(subscription.status)) return { changed: await setUserSubscriptionStatus({ ...args, updates: { isPro: false, cancelAtPeriodEnd: false } }) };
+        return { changed: await setUserSubscriptionStatus({ ...args, updates: {
+            cancelAtPeriodEnd: true, paypalStatus: failed ? 'PAYMENT_FAILED' : subscription.status,
+        } }) };
     },
 );
 
@@ -484,7 +426,8 @@ export const syncPayPalSubscription = onCall(
         }
 
         const subscription = await getSubscription(subscriptionId);
-        const { userId, planType } = assertSubscriptionBelongsToUser(subscription, request.auth.uid);
+        const { userId } = assertSubscriptionBelongsToUser(subscription, request.auth.uid);
+        const planType = planFor(subscription);
 
         assertActiveSubscription(subscription);
 
@@ -499,7 +442,7 @@ export const syncPayPalSubscription = onCall(
             ok: true,
             status: subscription.status,
             planType,
-            currentPeriodEnd: getPeriodEnd(subscription)?.toDate?.()?.toISOString?.() || null,
+            currentPeriodEnd: subscription.billing_info?.next_billing_time || null,
         };
     },
 );
@@ -530,31 +473,14 @@ export const paypalWebhook = onRequest(
                 return;
             }
 
-            const db = getFirestore();
-            const eventRef = db.doc(`paypalWebhookEvents/${event.id}`);
-            const alreadyProcessed = await db.runTransaction(async (transaction) => {
-                const snapshot = await transaction.get(eventRef);
-                if (snapshot.exists && snapshot.data()?.processedAt) return true;
-
-                transaction.set(eventRef, {
-                    eventType: event.event_type,
-                    receivedAt: FieldValue.serverTimestamp(),
-                    processingStartedAt: FieldValue.serverTimestamp(),
-                }, { merge: true });
-                return false;
+            await processOnce(getFirestore(), event, async () => {
+                if (event.event_type.startsWith('BILLING.SUBSCRIPTION.')) await handleSubscriptionWebhook(event);
+                else if (event.event_type.startsWith('PAYMENT.SALE.')) await handlePaymentWebhook(event);
             });
-
-            if (!alreadyProcessed) {
-                await handleSubscriptionWebhook(event);
-                await handlePaymentWebhook(event);
-                await eventRef.set({
-                    processedAt: FieldValue.serverTimestamp(),
-                }, { merge: true });
-            }
 
             res.status(200).send('OK');
         } catch (error) {
-            console.error('PayPal webhook error:', error);
+            console.error('paypal_webhook_processing_failed', { code: error?.code || 'provider-error' });
             res.status(500).send('PayPal webhook processing failed');
         }
     },
@@ -563,10 +489,37 @@ export const paypalWebhook = onRequest(
 const assertOwnSubscription = async (uid, subscriptionId) => {
     const snapshot = await getFirestore().doc(`users/${uid}`).get();
     const userData = snapshot.data();
+    if ((await getFirestore().collection('accountClosures').doc(uid).get()).exists) throw new HttpsError('failed-precondition', 'La cuenta se está cerrando.');
     if (!userData?.paypalSubscriptionId || userData.paypalSubscriptionId !== subscriptionId) {
         throw new HttpsError('permission-denied', 'Esta suscripción no pertenece al usuario actual.');
     }
 };
+
+// Retry safely when the provider applied a request but the client lost its reply.
+async function switchRenewal(uid, id, active) {
+    await assertOwnSubscription(uid, id);
+    const desired = active ? 'ACTIVE' : 'SUSPENDED';
+    let subscription = await getSubscription(id);
+    const validate = () => {
+        if (subscription?.id !== id) throw new HttpsError('failed-precondition', 'La suscripción no coincide.');
+        assertSubscriptionBelongsToUser(subscription, uid);
+        if (active) planFor(subscription);
+    };
+    validate();
+    if (subscription.status === desired) return subscription;
+    if (subscription.status !== (active ? 'SUSPENDED' : 'ACTIVE')) {
+        throw new HttpsError('failed-precondition', 'Revisa el estado actual de la suscripción en PayPal.');
+    }
+    try {
+        await callPaypal('/v1/billing/subscriptions/' + encodeURIComponent(id) + (active ? '/activate' : '/suspend'), {
+            method: 'POST', body: { reason: active ? 'Reactivado desde Freenanzas' : 'Renovación pausada desde Freenanzas' },
+        });
+    } catch { /* Confirm actual state below before changing local entitlements. */ }
+    subscription = await getSubscription(id);
+    validate();
+    if (subscription.status !== desired) throw new HttpsError('failed-precondition','PayPal aún no ha confirmado el cambio. Inténtalo de nuevo.');
+    return subscription;
+}
 
 export const cancelPayPalSubscription = onCall(
     {
@@ -582,14 +535,7 @@ export const cancelPayPalSubscription = onCall(
         }
 
         const { subscriptionId } = request.data || {};
-        await assertOwnSubscription(request.auth.uid, subscriptionId);
-
-        await callPaypal(`/v1/billing/subscriptions/${encodeURIComponent(subscriptionId)}/suspend`, {
-            method: 'POST',
-            body: { reason: 'Cancelado por el usuario desde la app' },
-        });
-
-        const subscription = await getSubscription(subscriptionId);
+        const subscription = await switchRenewal(request.auth.uid, subscriptionId, false);
         await setUserSubscriptionStatus({
             userId: request.auth.uid,
             subscription,
@@ -616,16 +562,7 @@ export const reactivatePayPalSubscription = onCall(
         }
 
         const { subscriptionId } = request.data || {};
-        await assertOwnSubscription(request.auth.uid, subscriptionId);
-
-        await callPaypal(`/v1/billing/subscriptions/${encodeURIComponent(subscriptionId)}/activate`, {
-            method: 'POST',
-            body: { reason: 'Reactivado por el usuario desde la app' },
-        });
-
-        const subscription = await getSubscription(subscriptionId);
-        assertActiveSubscription(subscription);
-
+        const subscription = await switchRenewal(request.auth.uid, subscriptionId, true);
         await setUserSubscriptionStatus({
             userId: request.auth.uid,
             subscription,
@@ -644,7 +581,8 @@ export const deleteMyAccountData = onCall(
         region: 'us-central1',
         cors: ALLOWED_CORS_ORIGINS,
         enforceAppCheck: true,
-        timeoutSeconds: 120,
+        timeoutSeconds: 300,
+        secrets: [paypalClientId, paypalSecret],
         memory: '512MiB',
     },
     async (request) => {
@@ -654,15 +592,37 @@ export const deleteMyAccountData = onCall(
 
         const uid = request.auth.uid;
 
+        if (!request.auth.token?.auth_time || Date.now() / 1000 - request.auth.token.auth_time > 600) {
+            throw new HttpsError('unauthenticated', 'Vuelve a iniciar sesión para confirmar la eliminación.');
+        }
+        const db = getFirestore();
+        const lock = db.collection('accountClosures').doc(uid);
+        const ref = db.collection('users').doc(uid);
+        const subscriptionId = await db.runTransaction(async t => {
+            const state = (await t.get(lock)).data();
+            if (state?.startedAt?.toMillis() > Date.now() - 310000) throw new HttpsError('aborted', 'Ya hay un cierre en curso.');
+            const id = (await t.get(ref)).get('paypalSubscriptionId') || state?.subscriptionId || null;
+            t.set(lock, { subscriptionId: id, startedAt: FieldValue.serverTimestamp() });
+            return id;
+        });
+        try {
+            await endBeforeDeletion(uid, subscriptionId, getSubscription, id => callPaypal(
+                '/v1/billing/subscriptions/' + encodeURIComponent(id) + '/cancel',
+                { method: 'POST', body: { reason: 'Cierre de cuenta solicitado en Freenanzas' } }));
+        } catch (error) {
+            await lock.delete();
+            if (error instanceof HttpsError) throw error;
+            throw new HttpsError('failed-precondition', 'No se pudo confirmar la cancelación en PayPal. Tu cuenta sigue disponible.');
+        }
         try {
             await deleteUserAvatarFiles(uid);
             await deleteUserFirestoreData(uid);
             await getAuth().deleteUser(uid);
-
+            await lock.delete();
             return { ok: true };
-        } catch (error) {
-            console.error('deleteMyAccountData error:', { uid, error });
-            throw new HttpsError('internal', 'No pudimos eliminar todos los datos de la cuenta. Contacta soporte.');
+        } catch {
+            await lock.set({ startedAt: Timestamp.fromMillis(0) }, { merge: true });
+            throw new HttpsError('internal', 'No pudimos completar la eliminación. Reintenta o contacta a soporte.');
         }
     },
 );
@@ -756,7 +716,7 @@ export const listCsvImportBatches = onCall(
         const snapshot = await getFirestore().collection(`users/${request.auth.uid}/importBatches`)
             .orderBy('createdAt', 'desc').limit(30).get();
         return {
-            batches: snapshot.docs.map((doc) => {
+            batches: snapshot.docs.filter(doc => doc.get('sourceType') === 'csv').map((doc) => {
                 const batch = doc.data();
                 return {
                     batchId: doc.id,
@@ -810,3 +770,10 @@ export const restoreCsvImportBatch = onCall(
 );
 
 export { mcpGateway } from './mcp/index.js';
+
+export const saveFinanceMovement = onCall({
+    region: 'us-central1', cors: ALLOWED_CORS_ORIGINS, enforceAppCheck: true,
+}, async request => {
+    if (!request.auth) throw new HttpsError('unauthenticated', 'Inicia sesión para continuar.');
+    return applyFinanceCommand(getFirestore(), request.auth.uid, request.data);
+});

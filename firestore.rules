@@ -1,9 +1,74 @@
 rules_version='2';
 
+// Data model. users/{uid} is the owner profile. Its billing and AI usage
+// are controlled by the backend. Cards, loans, schedules, categories and
+// monthly limits belong to the owner named in their path. DOP is the legacy
+// default for those subcollections. Transaction currency is never inferred.
+// Server payment records, imports and versioned ledger entries are immutable
+// to browser clients. Closures, evidence, OAuth and histories are server-only.
 service cloud.firestore {
   match /databases/{database}/documents {
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
     function isSignedInOwner(userId) {
-      return request.auth != null && request.auth.uid == userId;
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function isWritableOwner(userId) {
+      return isSignedInOwner(userId) && !exists(/databases/$(database)/documents/accountClosures/$(userId));
+    }
+
+    function uidUnchanged() {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(['uid','userId']);
+    }
+
+    function uidNotModified(userId) {
+      return request.resource.data.get('uid',userId) == userId
+        && request.resource.data.get('userId',userId) == userId;
+    }
+
+    function isValidUser(userId) {
+      return uidNotModified(userId) && isOptionalString('name',160)
+        && request.resource.data.get('financialPlan',{}) is map
+        && request.resource.data.get('monthlyReviews',{}) is map;
+    }
+
+    function isValidCurrency() {
+      return request.resource.data.get('currency','DOP') in ['DOP','USD'];
+    }
+
+    function isValidLoan(userId) {
+      return uidNotModified(userId) && isValidCurrency()
+        && isOptionalString('nombrePrestamo',160)
+        && isOptionalNumber('balancePendiente',0,1000000000000)
+        && isOptionalNumber('cuotaMensual',0,1000000000000)
+        && isOptionalNumber('tasaInteres',0,10000)
+        && isOptionalNumber('diaDePago',1,31);
+    }
+
+    function isValidCard(userId) {
+      return uidNotModified(userId) && isOptionalString('name',160)
+        && isOptionalNumber('balanceDOP',0,1000000000000)
+        && isOptionalNumber('balanceUSD',0,1000000000000)
+        && isOptionalNumber('limitDOP',0,1000000000000)
+        && isOptionalNumber('limitUSD',0,1000000000000)
+        && isOptionalNumber('fechaLimitePago',1,31) && isOptionalNumber('cutoffDay',1,31);
+    }
+
+    function isValidSchedule(userId) {
+      return uidNotModified(userId) && isValidCurrency() && isOptionalString('name',160)
+        && isOptionalNumber('amount',0,1000000000000) && isOptionalDateString('startDate')
+        && request.resource.data.get('frequency','monthly') in ['weekly','biweekly','monthly']
+        && request.resource.data.get('active',true) is bool;
+    }
+
+    function isValidBudget(userId) {
+      return uidNotModified(userId) && isValidCurrency()
+        && isOptionalNumber('globalLimit',0,1000000000000)
+        && isOptionalNumber('limit',0,1000000000000)
+        && request.resource.data.get('categoryLimits',{}) is map;
     }
 
     function isNewUserTrialValid() {
@@ -28,6 +93,7 @@ service cloud.firestore {
         'currentPeriodEnd',
         'cancelAtPeriodEnd',
         'adminProOverride',
+        'legacyPro',
         'subscriptionStartDate',
         'subscriptionUpdatedAt',
         'lastPaypalWebhookEventId',
@@ -46,6 +112,7 @@ service cloud.firestore {
         'planType',
         'currentPeriodEnd',
         'adminProOverride',
+        'legacyPro',
         'subscriptionStartDate',
         'subscriptionUpdatedAt',
         'lastPaypalWebhookEventId',
@@ -53,7 +120,7 @@ service cloud.firestore {
         'lastPaypalPaymentEventType',
         'paypalPaymentFailedAt'
       ])
-      && (!('isPro' in request.resource.data) || request.resource.data.isPro == false)
+      && request.resource.data.isPro == false
       && (!('cancelAtPeriodEnd' in request.resource.data) || request.resource.data.cancelAtPeriodEnd == false);
     }
 
@@ -89,10 +156,10 @@ service cloud.firestore {
 
     // Accounting v2 records/history are written only through the versioned gateway.
     function isClientLegacyTransaction() {
-      return !request.resource.data.keys().hasAny(['schemaVersion','operationType','amountMinor','amountDecimal','accountingEffect','balanceEffects','sourceRow']);
+      return !request.resource.data.keys().hasAny(['schemaVersion','operationType','amountMinor','amountDecimal','accountingEffect','balanceEffects','sourceRow','importBatchId','automaticPayment','paymentSourceType','appRevision']);
     }
     function isExistingLedgerTransaction() {
-      return 'schemaVersion' in resource.data && resource.data.schemaVersion == 2;
+      return resource.data.keys().hasAny(['schemaVersion','amountMinor','automaticPayment','importBatchId','paymentSourceType']);
     }
 
     function isValidTransactionOwner() {
@@ -143,19 +210,22 @@ service cloud.firestore {
     // Regla estricta: Cada usuario puede leer/escribir SÓLO en su propia ruta de datos
     match /users/{userId} {
       allow read: if isSignedInOwner(userId);
-      allow create: if isSignedInOwner(userId)
+      allow create: if isWritableOwner(userId) && isValidUser(userId)
         && hasOnlyClientAllowedSubscriptionDefaults()
         && isNewUserTrialValid();
-      allow update: if isSignedInOwner(userId)
+      allow update: if isWritableOwner(userId) && uidUnchanged() && isValidUser(userId)
         && (
           !request.resource.data.diff(resource.data).affectedKeys().hasAny(protectedSubscriptionFields())
           || isTrialExtensionValid()
         );
-      allow delete: if isSignedInOwner(userId);
+      // The authenticated function cancels renewals and deletes dependent data first.
+      allow delete: if false;
       
       match /categories/{categoryId} {
-        allow read, delete: if isSignedInOwner(userId);
-        allow create, update: if isValidCustomCategory(userId);
+        allow read: if isSignedInOwner(userId);
+        allow delete: if isWritableOwner(userId);
+        allow create: if isWritableOwner(userId) && isValidCustomCategory(userId);
+        allow update: if isWritableOwner(userId) && uidUnchanged() && isValidCustomCategory(userId);
       }
 
       match /accounts/{accountId} {
@@ -164,19 +234,31 @@ service cloud.firestore {
       }
 
       match /creditCards/{cardId} {
-        allow read, write: if isSignedInOwner(userId);
+        allow read: if isSignedInOwner(userId);
+        allow delete: if isWritableOwner(userId);
+        allow create: if isWritableOwner(userId) && isValidCard(userId) && !request.resource.data.keys().hasAny(['paymentsDOP', 'paymentsUSD']);
+        allow update: if isWritableOwner(userId) && uidUnchanged() && isValidCard(userId) && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['paymentsDOP', 'paymentsUSD']);
       }
 
       match /recurring/{recurringId} {
-        allow read, write: if isSignedInOwner(userId);
+        allow read: if isSignedInOwner(userId);
+        allow delete: if isWritableOwner(userId);
+        allow create: if isWritableOwner(userId) && isValidSchedule(userId) && !request.resource.data.keys().hasAny(['paymentsByDate', 'trackedMonths', 'advancePeriod']);
+        allow update: if isWritableOwner(userId) && uidUnchanged() && isValidSchedule(userId) && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['paymentsByDate', 'trackedMonths', 'advancePeriod']);
       }
 
       match /budgets/{budgetId} {
-        allow read, write: if isSignedInOwner(userId);
+        allow read: if isSignedInOwner(userId);
+        allow delete: if isWritableOwner(userId);
+        allow create: if isWritableOwner(userId) && isValidBudget(userId);
+        allow update: if isWritableOwner(userId) && uidUnchanged() && isValidBudget(userId);
       }
 
       match /loans/{loanId} {
-        allow read, write: if isSignedInOwner(userId);
+        allow read: if isSignedInOwner(userId);
+        allow delete: if isWritableOwner(userId);
+        allow create: if isWritableOwner(userId) && isValidLoan(userId) && !request.resource.data.keys().hasAny(['paidPeriod', 'lastPaymentId']);
+        allow update: if isWritableOwner(userId) && uidUnchanged() && isValidLoan(userId) && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['paidPeriod', 'lastPaymentId']);
       }
 
       match /billingReceipts/{receiptId} {
@@ -192,16 +274,16 @@ service cloud.firestore {
     // Regla para la colección raíz de transacciones
     match /transactions/{transactionId} {
       allow create: if request.auth != null
-        && isValidTransactionOwner()
+        && isWritableOwner(request.resource.data.userId) && isValidTransactionOwner()
         && isClientLegacyTransaction()
         && isValidTransactionData();
       allow read: if request.auth != null && resource.data.userId == request.auth.uid;
-      allow delete: if request.auth != null && resource.data.userId == request.auth.uid && !isExistingLedgerTransaction();
+      allow delete: if isWritableOwner(resource.data.userId) && !isExistingLedgerTransaction();
       allow update: if request.auth != null
-        && resource.data.userId == request.auth.uid
+        && isWritableOwner(resource.data.userId) && uidUnchanged()
         && !isExistingLedgerTransaction()
         && isClientLegacyTransaction()
-        && (!('userId' in request.resource.data) || request.resource.data.userId == request.auth.uid)
+        && request.resource.data.userId == request.auth.uid
         && isValidTransactionData();
     }
 

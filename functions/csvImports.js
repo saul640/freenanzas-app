@@ -34,7 +34,7 @@ export const normalizeCsvImport = (uid, input) => {
     if (!Number.isInteger(sourceRow) || sourceRow < 2 || sourceRow > 100_000) throw new TypeError('Número de fila inválido.');
     if (!isDate(date)) throw new TypeError(`La fecha de ${rowKey} no es válida.`);
     if (!Number.isSafeInteger(amountMinor) || amountMinor <= 0 || amountMinor > MAX_AMOUNT_MINOR) throw new TypeError(`El importe de ${rowKey} debe expresarse como centavos válidos.`);
-    if (currency !== 'DOP') throw new TypeError(`La moneda de ${rowKey} no está admitida.`);
+    if (!['DOP','USD'].includes(currency)) throw new TypeError(`La moneda de ${rowKey} no está admitida.`);
     if (!['income', 'expense'].includes(type)) throw new TypeError(`El tipo de ${rowKey} debe ser ingreso o gasto; transferencias no se importan como gasto.`);
     const sourceFields = ['date', 'amount', 'debit', 'credit', 'type', 'currency', 'description', 'category'];
     if (!rawSource || typeof rawSource !== 'object' || Array.isArray(rawSource) || Object.keys(rawSource).some((key) => !sourceFields.includes(key))) {
@@ -101,8 +101,8 @@ const getDuplicateCandidates = (existing, row, accountId, accountLabel = '') => 
   if (row.externalId && transaction.source?.externalId === row.externalId) return true;
   if (row.rowFingerprint && transaction.source?.rowFingerprint === row.rowFingerprint) return true;
   const date = transaction.date || '';
-  const amountMinor = Number.isSafeInteger(transaction.amountMinor)
-    ? transaction.amountMinor
+  const amountMinor = Number.isSafeInteger(Number(transaction.amountMinor)) && transaction.amountMinor != null
+    ? Number(transaction.amountMinor)
     : Math.round(Number(transaction.amount || 0) * 100);
   if (date !== row.date || amountMinor !== row.amountMinor || transaction.type !== row.type) return false;
   if ((transaction.currency || 'DOP') !== row.currency) return false;
@@ -125,7 +125,8 @@ export const analyzeCsvImport = async ({ database, uid, rows, accountId = '', ac
       const candidates = getDuplicateCandidates(existing, row, accountId, accountLabel).map((transaction) => ({
         id: transaction.id,
         date: transaction.date || '',
-        amountMinor: Number.isSafeInteger(transaction.amountMinor) ? transaction.amountMinor : Math.round(Number(transaction.amount || 0) * 100),
+        currency: transaction.currency || null,
+        amountMinor: Number.isSafeInteger(Number(transaction.amountMinor)) && transaction.amountMinor != null ? Number(transaction.amountMinor) : Math.round(Number(transaction.amount || 0) * 100),
         type: transaction.type,
         label: transaction.merchant || transaction.note || transaction.category || 'Movimiento existente',
         exactExternalId: Boolean(row.externalId && transaction.source?.externalId === row.externalId),
@@ -145,6 +146,7 @@ export const persistCsvImport = async ({ database, batch, now }) => {
   }));
   const transactionRefs = transactionRows.map(({ transactionId }) => database.doc(`transactions/${transactionId}`));
   return database.runTransaction(async (transaction) => {
+    if ((await transaction.get(database.doc('accountClosures/' + batch.uid))).exists) throw new Error('Cuenta en proceso de cierre');
     const batchSnapshot = await transaction.get(userBatchRef);
     if (batchSnapshot.exists) {
       const saved = batchSnapshot.data();
@@ -190,6 +192,7 @@ export const persistCsvImport = async ({ database, batch, now }) => {
         category: row.category,
         classificationStatus: row.category.toLowerCase() === 'sin clasificar' ? 'unclassified' : 'classified',
         date: row.date,
+        monthKey: row.date.slice(0,7),
         timeZone: batch.timeZone,
         note: row.note,
         merchant: row.merchant,
@@ -230,11 +233,13 @@ export const changeCsvImportStatus = async ({ database, uid, batchId, action, no
   if (!['undo', 'restore'].includes(action)) throw new TypeError('Acción inválida.');
   const batchRef = database.doc(`users/${uid}/importBatches/${batchId}`);
   return database.runTransaction(async (transaction) => {
+    if ((await transaction.get(database.doc('accountClosures/' + uid))).exists) throw new Error('Cuenta en proceso de cierre');
     const batchSnapshot = await transaction.get(batchRef);
     if (!batchSnapshot.exists) {
       const error = new Error('No encontramos este lote.'); error.code = 'not-found'; throw error;
     }
     const batch = batchSnapshot.data();
+    if (batch.sourceType !== 'csv' || batch.userId !== uid) throw new TypeError('El lote no pertenece a las importaciones CSV.');
     const expected = action === 'undo' ? 'posted' : 'undone';
     if (batch.status !== expected) {
       const error = new Error(action === 'undo' ? 'Este lote ya está deshecho.' : 'Este lote ya está activo.'); error.code = 'failed-precondition'; throw error;
@@ -244,7 +249,7 @@ export const changeCsvImportStatus = async ({ database, uid, batchId, action, no
     const refs = entries.map((entry) => database.doc(`transactions/${entry.transactionId}`));
     const snapshots = await Promise.all(refs.map((ref) => transaction.get(ref)));
     if (action === 'undo') {
-      if (snapshots.some((snap) => snap.exists && snap.data().importBatchId !== batchId)) {
+      if (snapshots.some((snap) => snap.exists && (snap.data().userId !== uid || snap.data().schemaVersion || snap.data().importBatchId !== batchId))) {
         const error = new Error('Un movimiento del lote cambió de procedencia; no se modificó ningún movimiento.'); error.code = 'failed-precondition'; throw error;
       }
       snapshots.forEach((snap, index) => { if (snap.exists) transaction.delete(refs[index]); });

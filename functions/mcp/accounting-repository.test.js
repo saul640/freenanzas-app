@@ -353,3 +353,40 @@ test('a reversed commitment payment can be replaced without double claiming its 
  await f.repo.linkCommitment(uid,{...link,transactionId:replacement.transactionId,expectedVersion:1,requestId:randomUUID()});
  const listed=await f.repo.commitments(uid,{kind:'recurring',period:'2026-10'});assert.equal(listed.items[0].linkedTransactionId,replacement.transactionId);assert.equal(listed.items[0].paymentState,'evidenced_payment');
 });
+
+test('Web payments and multiple weekly due dates are not linked as one additional monthly debit', async () => {
+  const f=fixture(), original=await f.repo.create(uid,input());
+  for(const [fields,code] of [[{paidMonths:['2026-10']},'COMMITMENT_ALREADY_LINKED'],
+    [{frequency:'weekly'},'RECONCILIATION_REQUIRED'],[{pagos_abonados:20},'COMMITMENT_ALREADY_LINKED']]) {
+    const link=commitmentFixture(f,fields);
+    await rejectsCode(f.repo.linkCommitment(uid,{...link, transactionId:original.transactionId,expectedVersion:1,requestId:randomUUID()}),code);
+  }
+  const listing = await f.repo.commitments(uid,{kind:'recurring',period:'2026-10'});
+  assert.equal(listing.items[0].schedule[0].appPaidAmount,20);
+  assert.equal(listing.items[0].paymentState,'unverified');
+});
+
+test('Web and MCP compare the same minor units and reject stale web revisions', async () => {
+  const f = fixture();
+  f.seed('transactions/web_demo', {userId:uid, type:'expense', amountMinor:79442, amount:794.42, currency:'DOP',
+    date:'2026-10-29', merchant:'Proveedor Uno', appRevision:3});
+  await rejectsCode(f.repo.create(uid, input()), 'DUPLICATE_CANDIDATE');
+  const current = await f.repo.get(uid,'web_demo');
+  assert.equal(current.version,3);
+  assert.equal(current.moneyScale,2);
+  const change = correction('web_demo', input(), {conceptConfirmed:true});
+  await rejectsCode(f.repo.amend(uid, {...change,expectedVersion:2}),'VERSION_CONFLICT');
+  await f.repo.amend(uid,{...change,expectedVersion:3});
+  assert.deepEqual((await f.repo.history(uid,'web_demo')).items.map(r=>r.version),[3,4]);
+});
+
+test('Card-to-cash correction removes the obsolete posting and its card reference',async()=>{
+  const f=fixture();
+  const before=input({paymentMethod:'card',cardId:'card_dual'});
+  const {transactionId}=await f.repo.create(uid,before);
+  const cash=input({paymentMethod:'cash'});
+  await f.repo.amend(uid,correction(transactionId,cash));
+  const updated=await f.repo.get(uid,transactionId);
+  assert.equal(updated.cardId,undefined);
+  assert.deepEqual(updated.balanceEffects,[]);
+});

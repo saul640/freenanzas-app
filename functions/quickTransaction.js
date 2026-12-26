@@ -22,7 +22,7 @@ export const normalizeQuickTransaction = (uid, input) => {
   if (!Number.isSafeInteger(amountMinor) || amountMinor <= 0 || amountMinor > MAX_QUICK_AMOUNT_MINOR) {
     throw new TypeError('El importe debe ser válido y expresarse en centavos.');
   }
-  if (currency !== 'DOP') throw new TypeError('Esta versión solo permite registrar pesos dominicanos (DOP).');
+  if (!['DOP', 'USD'].includes(currency)) throw new TypeError('Selecciona DOP o USD.');
   if (typeof category !== 'string' || category.trim().length > 100) throw new TypeError('Selecciona una categoría válida.');
   if (!isValidCalendarDate(date)) throw new TypeError('La fecha no es válida.');
   if (typeof timeZone !== 'string' || timeZone.length > 100) throw new TypeError('La zona horaria no es válida.');
@@ -52,7 +52,7 @@ export const normalizeQuickTransaction = (uid, input) => {
 
   if (normalized.receiptPath) {
     const prefix = `transaction-receipts/${uid}/${requestId}/`;
-    if (typeof receiptPath !== 'string' || !receiptPath.startsWith(prefix) || receiptPath.includes('..') || receiptPath.length > 500) {
+    if (typeof receiptPath !== 'string' || !receiptPath.startsWith(prefix) || receiptPath.includes('..') || !/^[a-zA-Z0-9._-]{1,100}$/.test(receiptPath.slice(prefix.length))) {
       throw new TypeError('El comprobante no pertenece a esta solicitud.');
     }
   }
@@ -76,6 +76,7 @@ export const normalizeQuickTransaction = (uid, input) => {
 export const persistQuickTransaction = async ({ database, movement, uid, serverTimestamp }) => {
   const movementRef = database.collection('transactions').doc(movement.requestId);
   return database.runTransaction(async (transaction) => {
+    if ((await transaction.get(database.collection('accountClosures').doc(uid))).exists) throw new Error('Cuenta en proceso de cierre');
     const existing = await transaction.get(movementRef);
     if (existing.exists) {
       const existingData = existing.data();
@@ -96,6 +97,7 @@ export const persistQuickTransaction = async ({ database, movement, uid, serverT
       category: movement.category,
       classificationStatus: movement.classificationStatus,
       date: movement.date,
+      monthKey: movement.date.slice(0, 7),
       timeZone: movement.timeZone,
       note: movement.note,
       merchant: movement.merchant,

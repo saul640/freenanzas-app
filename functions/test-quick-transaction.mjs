@@ -27,7 +27,7 @@ test('server rejects invalid amounts, currencies, dates, time zones and receipt 
   for (const input of [
     validInput({ amountMinor: 12.34 }),
     validInput({ amountMinor: 0 }),
-    validInput({ currency: 'USD' }),
+    validInput({ currency: 'XYZ' }),
     validInput({ date: '2026-02-30' }),
     validInput({ timeZone: 'Mars/Olympus' }),
     validInput({ receiptPath: 'transaction-receipts/user-b/123e4567-e89b-42d3-a456-426614174000/file.pdf' }),
