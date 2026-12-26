@@ -13,6 +13,7 @@
     "lint": "eslint .",
     "test": "vitest run src --exclude src/utils/monthlyBudget.test.js --exclude src/utils/accounting.test.js && node --test src/utils/monthlyBudget.test.js src/utils/accounting.test.js",
     "preview": "vite preview",
+    "verify:hosting": "node scripts/verify-hosting.mjs",
     "verify:catalog": "node scripts/verify-paypal-catalog.mjs",
     "verify:payments": "node scripts/verify-paypal-production-config.mjs",
     "build:mcp": "vite build --config vite.mcp.config.js"

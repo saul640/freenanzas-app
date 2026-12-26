@@ -173,6 +173,9 @@ async function checkConnection(page,user,db) {
     await page.goto(origin+'/mcp/reconcile?batchId='+batchId);
     await page.getByText('Revisar lote contable').waitFor();
     const checkbox=page.getByRole('group',{name:'Filas del lote'}).getByRole('checkbox').first();
+    await page.getByText('Tipo de movimiento · Gasto',{exact:true}).waitFor();
+    await page.getByText('Método de pago · Efectivo',{exact:true}).waitFor();
+    await page.getByText('Estado de la operación · Liquidada',{exact:true}).waitFor();
     await checkbox.check();
     await page.getByRole('button',{name:/Aprobar/}).first().click();
     await page.getByText(/Aprobación manual confirmada/).first().waitFor();
@@ -193,6 +196,46 @@ async function checkConnection(page,user,db) {
     assert.equal(await dialog.getByText('Efectivo tras la compra').count(),0);
     await overview.keyboard.press('Escape');
     await dialog.waitFor({state:'hidden'});
+    await overview.goto(origin+'/');
+    await overview.getByLabel('Moneda del resumen').selectOption('USD');
+    await overview.getByText('USD 72.66',{exact:true}).first().waitFor();
+
+    // A fee and its base amount are one movement. Never opt in to the
+    // related row implicitly, even when the server requires both.
+    const sourceId='group_'+randomUUID();
+    const components=[
+      {sourceId,rowId:'pago_'+randomUUID()+'_'+randomUUID(),allocationIndex:0},
+      {sourceId,rowId:'comision',allocationIndex:1},
+    ];
+    const combined={...operation,requestId:randomUUID(),amount:'10.30',sourceRows:components,
+      merchant:'Compra con comisión',concept:'Compra agrupada',conceptConfirmed:true,
+      evidence:[{provider:'manual',reference:'group_'+randomUUID(),kind:'manual_confirmation'}],
+      allocations:[{amount:'10.00',category:'Casa',concept:'Pago'},{amount:'0.30',category:'Otros',concept:'Comisión'}]};
+    const group=await invoke('preview_import',{sourceId,requestId:randomUUID(),
+      rows:components.map(({rowId})=>({rowId,confirmed:true,operation:combined}))});
+    assert.deepEqual(group.rows.map(row=>row.status),['ready','ready']);
+    await page.setViewportSize({width:320,height:780});
+    await page.goto(origin+'/mcp/reconcile?batchId='+group.batchId);
+    const rows=page.getByRole('group',{name:'Filas del lote'}).getByRole('checkbox');
+    const approve=page.getByRole('button',{name:/Aprobar selección/});
+    await rows.first().check();
+    await page.getByText(/Falta la fila comision/).waitFor();
+    assert.ok(await approve.isDisabled());
+    assert.equal(await rows.last().isChecked(),false);
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=320));
+    assert.equal((await summary.get()).data().count,3);
+    await rows.last().check();
+    assert.equal(await page.getByText(/Falta la fila/).count(),0);
+    await approve.click();
+    await page.getByText(/Aprobación manual confirmada para 2 filas/).waitFor();
+    assert.equal((await summary.get()).data().count,3);
+    const imported=await invoke('confirm_import',{batchId:group.batchId,digest:group.digest});
+    assert.deepEqual(imported.results.map(row=>row.status),['imported','imported']);
+    assert.equal(imported.results[0].transactionId,imported.results[1].transactionId);
+    const afterGroup=(await summary.get()).data();
+    assert.equal(afterGroup.count,4);
+    assert.equal(afterGroup.balances.find(b=>b.currency==='USD').availableMinor,'6236');
+    await overview.getByText('USD 62.36',{exact:true}).first().waitFor();
     await overview.close();
 
     await page.goto(origin+'/mcp/connect');

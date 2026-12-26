@@ -52,15 +52,13 @@ npx firebase-tools deploy --only firestore:indexes --project freenanzas-app
 npx firebase-tools deploy --only firestore:rules,storage --project freenanzas-app
 npx firebase-tools deploy --only functions --project freenanzas-app
 npx firebase-tools deploy --only hosting --project freenanzas-app
+# Con Node 24 y Chromium, sobre la misma compilación publicada
+npm run verify:hosting
 ```
 
-Aplica CORS al bucket de Storage después del primer deploy o cuando cambie `storage.cors.json`:
+La verificación de Hosting compara los archivos publicados con la misma carpeta de compilación y revisa las rutas, el acceso anónimo, OAuth, el SDK de Storage y la instalación de la PWA. Usa un navegador nuevo sin credenciales.
 
-```bash
-gcloud storage buckets update gs://freenanzas-app.firebasestorage.app --cors-file=storage.cors.json
-# Alternativa:
-gsutil cors set storage.cors.json gs://freenanzas-app.firebasestorage.app
-```
+El SDK usa el servicio de Firebase Storage. Si se integra en el futuro el [acceso XML directo a Cloud Storage](https://docs.cloud.google.com/storage/docs/cross-origin), revisa los orígenes y métodos de `storage.cors.json` antes de aplicarlos. Para producción, excluye los orígenes de desarrollo. El despliegue normal de la web no modifica esta política.
 
 ## Pagos en Producción
 
