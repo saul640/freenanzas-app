@@ -2,7 +2,7 @@ import { httpsCallable } from 'firebase/functions';
 import { functions } from '../firebase';
 import { logErrorToAdmin, logIAScanFailure } from '../utils/errorReporting';
 
-const MODEL_NAME = 'gemini-2.5-flash';
+
 const ALLOWED_IMAGE_TYPES = new Set(['image/png', 'image/jpeg']);
 
 const generateGeminiContent = functions
@@ -20,7 +20,7 @@ const normalizeImageMimeType = (file) => {
     return 'image/jpeg';
 };
 
-async function fetchWithRetry(contents, { retries = 5, onFinalFailure, component = 'Gemini' } = {}) {
+async function fetchWithRetry(contents, { retries = 1, onFinalFailure, component = 'Gemini' } = {}) {
     const delays = [1000, 2000, 4000, 8000, 16000];
 
     if (!generateGeminiContent) {
@@ -36,7 +36,7 @@ async function fetchWithRetry(contents, { retries = 5, onFinalFailure, component
             if (!result.data?.text) throw new Error('Respuesta vacía del backend de Gemini');
             return result.data.text;
         } catch (error) {
-            if (attempt === retries) {
+            if (attempt === retries || error.code !== 'functions/unavailable') {
                 await logErrorToAdmin({
                     type: 'CRITICAL_ERROR',
                     message: error.message,
@@ -107,20 +107,11 @@ Reglas:
 - Responde SOLO con el JSON, nada más.`;
 
     const contents = [{ parts: [{ text: prompt }, imagePart] }];
-    const payloadSnippet = JSON.stringify({
-        model: MODEL_NAME,
-        mimeType: imagePart?.inlineData?.mimeType || null,
-        size: file?.size || 0,
-        name: file?.name || '',
-        prompt: prompt.slice(0, 200),
-    }).slice(0, 1000);
-
     const responseText = await fetchWithRetry(contents, {
-        retries: 5,
+        retries: 1,
         component: 'ScannerIA',
         onFinalFailure: (error) => logIAScanFailure({
             errorMessage: error?.message || 'Unknown error',
-            payloadSnippet,
         }),
     });
 
@@ -382,7 +373,7 @@ Responde ÚNICAMENTE con un JSON válido (sin markdown, sin backticks):
  * @param {number} totalExpense
  * @returns {Object}
  */
-export function analyzeLoanStrategyLocal(loans, categories, totalIncome, totalExpense) {
+export function analyzeLoanStrategyLocal(loans, categories) {
     if (!loans || loans.length === 0) return null;
 
     // Avalanche: sort by highest interest rate
@@ -470,7 +461,8 @@ const FALLBACK_INSIGHTS = [
  * @param {Array<string>} history - Array of previously generated insights/topics to avoid
  * @returns {Promise<string>} - The generated insight
  */
-export async function generateDailyInsight(history = []) {
+export async function generateDailyInsight(history = [], premium = false) {
+    if (!premium) return FALLBACK_INSIGHTS[new Date().getDate() % FALLBACK_INSIGHTS.length];
     try {
 
 

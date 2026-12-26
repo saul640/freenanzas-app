@@ -1,4 +1,5 @@
 import React from 'react';
+import { saveMovement, movementError } from '../lib/finance';
 import { formatTransactionMoney, getTransactionSign, getOperationLabel, isLedgerTransaction, getOperationType, getAccountingEffect, formatMinorMoney } from '../utils/accounting';
 import { getCategoryIcon, getCategoryColor } from '../utils/format';
 
@@ -22,12 +23,23 @@ const DetailRow = ({ icon, label, value, valueClass = '' }) => {
  * All data comes from client state — no extra DB calls.
  */
 export default function TransactionDetailModal({ transaction, creditCards, onClose, onEdit }) {
+    const [undoing, setUndoing] = React.useState(false);
+    const [notice, setNotice] = React.useState('');
     if (!transaction) return null;
 
     const tx = transaction;
     const isExpense = getOperationType(tx) === 'expense';
     const effect = getAccountingEffect(tx);
-    const canEdit = onEdit && !isLedgerTransaction(tx) && tx.currency === 'DOP';
+    const canEdit = onEdit && !isLedgerTransaction(tx) && !tx.automaticPayment && !tx.importBatchId && ['DOP','USD'].includes(tx.currency);
+    const undo = async () => {
+        if (!window.confirm('¿Anular este registro de pago y restaurar el saldo en Freenanzas? No se mueve dinero en tu banco.')) return;
+        setUndoing(true);
+        try {
+            await saveMovement({ action: 'undo', transactionId: tx.id });
+            onClose();
+        } catch (error) { setNotice(movementError(error)); }
+        finally { setUndoing(false); }
+    };
 
     // Resolve payment method label
     let paymentMethod = 'Efectivo';
@@ -49,6 +61,7 @@ export default function TransactionDetailModal({ transaction, creditCards, onClo
         authorized: { label: 'Autorizado', color: 'bg-blue-100 text-blue-700' },
         settled: { label: 'Liquidado', color: 'bg-emerald-100 text-emerald-700' },
         reversed: { label: 'Revertido', color: 'bg-gray-100 text-gray-600' },
+        anulado: { label: 'Anulado', color: 'bg-gray-100 text-gray-600' },
         voided: { label: 'Anulado', color: 'bg-gray-100 text-gray-600' },
         pagado: { label: 'Pagado', color: 'bg-emerald-100 text-emerald-700' },
         pendiente: { label: 'Pendiente', color: 'bg-amber-100 text-amber-700' },
@@ -67,7 +80,7 @@ export default function TransactionDetailModal({ transaction, creditCards, onClo
             if (!d) return 'Sin fecha';
             return d.toLocaleDateString('es-DO', {
                 weekday: 'long', year: 'numeric', month: 'long', day: 'numeric',
-                hour: '2-digit', minute: '2-digit', hour12: true,
+                ...(!tx.date ? { hour: '2-digit', minute: '2-digit', hour12: true } : {}),
             });
         } catch {
             return tx.date || 'Sin fecha';
@@ -134,17 +147,26 @@ export default function TransactionDetailModal({ transaction, creditCards, onClo
                     <div className="bg-gray-50 rounded-2xl px-4 divide-y divide-gray-100">
                         {isLedgerTransaction(tx) && effect && <DetailRow icon="payments" label="Efecto contabilizado en ingresos" value={formatMinorMoney(effect.incomeMinor, effect.scale, effect.currency)} />}
                         {isLedgerTransaction(tx) && effect && <DetailRow icon="payments" label="Efecto contabilizado en gastos" value={formatMinorMoney(effect.expenseMinor, effect.scale, effect.currency)} />}
-                        <DetailRow icon="calendar_today" label="Fecha y Hora" value={fullDate} />
+                        <DetailRow icon="calendar_today" label="Fecha" value={fullDate} />
                         <DetailRow icon="payments" label="Método de Pago" value={paymentMethod} />
                         <DetailRow icon="storefront" label="Comercio" value={tx.merchant} />
                         <DetailRow icon="tag" label="RNC" value={tx.rnc} />
                         <DetailRow icon="confirmation_number" label="No. de Ticket" value={tx.ticketNumber} />
                         <DetailRow icon="person" label="Operador" value={tx.operator} />
                         <DetailRow icon="location_on" label="Ubicación" value={tx.location} />
+                        {tx.principalMinor != null && <DetailRow icon="payments" label="Capital" value={formatMinorMoney(tx.principalMinor, 2, tx.currency)} />}
+                        {tx.interestMinor != null && <DetailRow icon="payments" label="Interés" value={formatMinorMoney(tx.interestMinor, 2, tx.currency)} />}
+                        {tx.dueDate && <DetailRow icon="event" label="Vencimiento" value={tx.dueDate} />}
                         <DetailRow icon="notes" label="Detalles" value={tx.details} />
                     </div>
                 </div>
 
+                {notice && <p role="alert" className="p-3 text-red-700">{notice}</p>}
+                {tx.automaticPayment && tx.paymentStatus === 'paid' && !isLedgerTransaction(tx) && tx.id?.startsWith('app_') && (
+                    <button onClick={undo} disabled={undoing} className="mx-6 p-3 rounded-xl text-red-800 bg-red-50 font-semibold">
+                        Anular registro de pago
+                    </button>
+                )}
                 {/* Sticky Action Buttons — always visible */}
                 <div className="shrink-0 px-6 pt-3 pb-6 flex gap-3" style={{ paddingBottom: 'calc(env(safe-area-inset-bottom, 24px) + 8px)' }}>
                     {canEdit && (

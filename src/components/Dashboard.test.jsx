@@ -2,6 +2,7 @@
 import React from 'react';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { clearLedgerFeeds } from '../lib/ledgerFeed';
 import Dashboard from './Dashboard';
 
 const navigate = vi.fn();
@@ -71,7 +72,8 @@ vi.mock('firebase/firestore', () => ({
     query: (reference) => reference,
     orderBy: () => ({}),
     where: () => ({}),
-    onSnapshot: (reference, onData) => {
+    onSnapshot: (reference, options, next) => {
+        const onData = typeof options === 'function' ? options : next;
         if (reference.path === 'transactions') onData({ docs: [...transactionDocs, ...extraTransactionDocs] });
         else onData({ docs: [] });
         return vi.fn();
@@ -84,7 +86,7 @@ vi.mock('./TransactionDetailModal', () => ({ default: () => null }));
 
 describe('Dashboard', () => {
     beforeEach(() => { navigate.mockClear(); extraTransactionDocs = []; });
-    afterEach(cleanup);
+    afterEach(() => { cleanup(); clearLedgerFeeds(); });
 
     it('muestra movimientos y ofrece el acceso al registro rápido', async () => {
         render(<Dashboard />);
@@ -144,7 +146,10 @@ describe('Dashboard', () => {
 
         fireEvent.click(screen.getAllByText('visibility')[0].closest('button'));
         expect(screen.getAllByText('visibility_off')).toHaveLength(2);
-        expect(screen.getAllByText(/••••••/)).toHaveLength(2);
+        expect(screen.getByText('Consejo oculto por privacidad')).toBeTruthy();
+        expect(screen.queryByText(/% gastado/)).toBeNull();
+        expect(screen.getAllByText(/••••••/).length).toBeGreaterThanOrEqual(5);
+        expect(screen.queryByText(/1,000\.00|250\.00|100\.00/)).toBeNull();
 
         fireEvent.click(screen.getAllByText('visibility_off')[0].closest('button'));
         expect(screen.getAllByText('visibility')).toHaveLength(2);

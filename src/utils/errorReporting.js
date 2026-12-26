@@ -18,12 +18,12 @@ export const logErrorToAdmin = async ({ type = 'CRITICAL_ERROR', message = '', c
             status: 'pending',
             recipient: ADMIN_EMAIL,
         });
-    } catch (e) {
+    } catch {
         // Silent fail — never block the user flow for logging
     }
 };
 
-export const logIAScanFailure = async ({ errorMessage = '', payloadSnippet = '' } = {}) => {
+export const logIAScanFailure = async ({ errorMessage = '' } = {}) => {
     try {
         const userId = auth?.currentUser ? auth.currentUser.uid : 'unauthenticated';
         const logsRef = collection(db, 'artifacts', APP_ID, 'public', 'data', 'errorLogs');
@@ -33,10 +33,9 @@ export const logIAScanFailure = async ({ errorMessage = '', payloadSnippet = '' 
             errorType: 'IA_SCAN_FAILURE',
             adminEmail: ADMIN_EMAIL,
             errorMessage,
-            payloadSnippet,
             userId,
         });
-    } catch (e) {
+    } catch {
         // Silent fail — never block the user flow for logging
     }
 };

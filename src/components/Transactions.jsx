@@ -58,7 +58,7 @@ export default function Transactions() {
 
             {/* Pending Payments Section */}
             <div className="px-6 mt-6 relative z-10">
-                <PendingPayments />
+                <PendingPayments cards={creditCards} />
             </div>
 
             {/* Transaction List */}

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import React from 'react';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import ExpenseDetail from './ExpenseDetail';
 
@@ -33,18 +33,18 @@ describe('ExpenseDetail complete-history report', () => {
     });
     afterEach(cleanup);
 
-    it('summarizes and exports 21+ rows including an original/reversal across the page boundary', () => {
+    it('summarizes and exports 21+ rows including an original/reversal across the page boundary', async () => {
         render(<ExpenseDetail />);
         expect(mocks.useTransactions).toHaveBeenCalledWith('owner', { all: true });
         expect(screen.getAllByText('DOP 19.00').length).toBeGreaterThan(0);
         fireEvent.click(screen.getByRole('button', { name: /PDF/ }));
         fireEvent.click(screen.getByRole('button', { name: /Excel/ }));
-        expect(mocks.pdf.mock.calls[0][0]).toHaveLength(21);
-        expect(mocks.excel.mock.calls[0][0]).toHaveLength(21);
+        await waitFor(() => expect(mocks.pdf.mock.calls[0]?.[0]).toHaveLength(21));
+        await waitFor(() => expect(mocks.excel.mock.calls[0]?.[0]).toHaveLength(21));
         expect(mocks.pdf.mock.calls[0][0].at(-1).id).toBe('reversal-after-first-page');
     });
 
-    it('blocks exports and final totals while cached/partial history is unverified', () => {
+    it('blocks exports and final totals while cached/partial history is unverified', async () => {
         mocks.state = { ...mocks.state, transactions: fullHistory.slice(0, 20), complete: false, fromCache: true };
         const { rerender } = render(<ExpenseDetail />);
         expect(screen.getByRole('button', { name: /PDF/ }).disabled).toBe(true);
@@ -57,7 +57,7 @@ describe('ExpenseDetail complete-history report', () => {
         rerender(<ExpenseDetail />);
         expect(screen.getByRole('button', { name: /PDF/ }).disabled).toBe(false);
         fireEvent.click(screen.getByRole('button', { name: /PDF/ }));
-        expect(mocks.pdf.mock.calls[0][0]).toHaveLength(21);
+        await waitFor(() => expect(mocks.pdf.mock.calls[0]?.[0]).toHaveLength(21));
     });
 
     it('keeps failed reads blocked and offers a complete-history retry', () => {

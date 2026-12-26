@@ -234,12 +234,15 @@ export default function Profile() {
         try {
             const deleteAccount = httpsCallable(functions, 'deleteMyAccountData');
             await deleteAccount();
+            await logout();
             toast.success('Tu cuenta y datos han sido eliminados.', { id: toastId });
             navigate('/onboarding');
         } catch (error) {
             console.error('Account deletion error:', error);
             if (error.code === 'functions/unauthenticated') {
                 toast.error('Por seguridad, inicia sesión de nuevo antes de eliminar tu cuenta.', { id: toastId });
+            } else if (error.code === 'functions/failed-precondition') {
+                toast.error(error.message, { id: toastId, duration: 9000 });
             } else {
                 toast.error('Error al eliminar la cuenta. Intenta de nuevo o contacta soporte.', { id: toastId });
             }
@@ -467,6 +470,15 @@ export default function Profile() {
                         )}
                     </div>
 
+                    <a href="/mcp/connect" className="flex items-center gap-3 rounded-2xl border border-gray-100 bg-white p-4 shadow-sm dark:border-slate-700 dark:bg-slate-800">
+                        <span aria-hidden="true" className="material-symbols-rounded rounded-full bg-indigo-50 p-2 text-indigo-600">hub</span>
+                        <div className="flex-1">
+                            <h3 className="font-semibold">Asistentes conectados</h3>
+                            <p className="text-xs text-gray-500 dark:text-slate-300">Revisar permisos y revocar accesos MCP</p>
+                        </div>
+                        <span aria-hidden="true" className="material-symbols-rounded">chevron_right</span>
+                    </a>
+
                     {/* Trust & Privacy Card */}
                     <Link
                         to="/security-privacy"
@@ -547,7 +559,7 @@ export default function Profile() {
                             <div className="bg-red-50 dark:bg-red-900/20 rounded-2xl border border-red-200 dark:border-red-900/50 p-4 animate-fade-in transition-colors duration-200">
                                 <p className="text-sm text-red-700 dark:text-red-400 font-semibold text-center mb-1 transition-colors duration-200">¿Eliminar tu cuenta?</p>
                                 <p className="text-xs text-red-500 dark:text-red-400/80 text-center mb-4 transition-colors duration-200">
-                                    Esta acción es permanente. Se borrarán tus datos financieros, avatar y cuenta de acceso. No podrás recuperarlos.
+                                    Esta acción es permanente. Se borrarán tus datos financieros, avatar y cuenta de acceso. Primero verificaremos la cancelación de tu suscripción PayPal vinculada. No podrás recuperar los datos.
                                 </p>
                                 <Link
                                     to="/data-deletion"

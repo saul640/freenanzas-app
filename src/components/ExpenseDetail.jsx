@@ -3,8 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../hooks/useAuth';
 import { useTransactions } from '../hooks/useTransactions';
 import { getCategoryIcon, getCategoryColor } from '../utils/format';
-import { exportExpensesToPdf } from '../utils/exportPdf';
-import { exportExpensesToExcel } from '../utils/exportExcel';
+import { localDateKey } from '../utils/date';
 import BottomNav from './BottomNav';
 import PaywallModal from './PaywallModal';
 import { summarizeTransactions, formatMinorMoney, formatTransactionMoney, getTransactionSign, getAccountingEffect, getOperationLabel } from '../utils/accounting';
@@ -30,7 +29,8 @@ export default function ExpenseDetail() {
             if (typeFilter !== 'all' && !(getAccountingEffect(tx)?.[`${typeFilter}Minor`])) return false;
 
             // Date filter
-            const txDate = tx.date || (tx.timestamp?.toDate ? tx.timestamp.toDate().toISOString().slice(0, 10) : null);
+            const txDate = tx.date || (tx.timestamp?.toDate ? localDateKey(tx.timestamp.toDate()) : null);
+            if ((dateFrom || dateTo) && !txDate) return false;
             if (dateFrom && txDate && txDate < dateFrom) return false;
             if (dateTo && txDate && txDate > dateTo) return false;
 
@@ -44,22 +44,24 @@ export default function ExpenseDetail() {
     const summaryMoney = key => formatMinorMoney(summary[`${key}Minor`], summary.scale, summary.currency);
 
     // ─── Export handlers ───
-    const handleExportPdf = () => {
+    const handleExportPdf = async () => {
         if (!complete || filtered.length === 0) return;
         if (!isPro) {
             setShowPaywall(true);
             return;
         }
-        exportExpensesToPdf(filtered);
+        const { exportExpensesToPdf } = await import('../utils/exportPdf');
+        await exportExpensesToPdf(filtered);
     };
 
-    const handleExportExcel = () => {
+    const handleExportExcel = async () => {
         if (!complete || filtered.length === 0) return;
         if (!isPro) {
             setShowPaywall(true);
             return;
         }
-        exportExpensesToExcel(filtered);
+        const { exportExpensesToExcel } = await import('../utils/exportExcel');
+        await exportExpensesToExcel(filtered);
     };
 
     const clearFilters = () => {
@@ -71,12 +73,8 @@ export default function ExpenseDetail() {
     const hasActiveFilters = typeFilter !== 'all' || dateFrom || dateTo;
 
     const formatTxDate = (tx) => {
-        if (tx.timestamp?.toDate) {
-            return tx.timestamp.toDate().toLocaleDateString('es-DO', { day: '2-digit', month: 'short', year: 'numeric' });
-        }
-        if (tx.date) {
-            return new Date(tx.date + 'T12:00:00').toLocaleDateString('es-DO', { day: '2-digit', month: 'short', year: 'numeric' });
-        }
+        const date = tx.date ? new Date(tx.date + 'T12:00:00') : tx.timestamp?.toDate?.();
+        if (date) return date.toLocaleDateString('es-DO', { day: '2-digit', month: 'short', year: 'numeric' });
         return 'Sin fecha';
     };
 

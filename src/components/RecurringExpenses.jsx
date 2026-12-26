@@ -1,9 +1,11 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../hooks/useAuth';
-import { collection, addDoc, onSnapshot, updateDoc, deleteDoc, doc, getDoc, serverTimestamp, writeBatch } from 'firebase/firestore';
+import { collection, addDoc, onSnapshot, updateDoc, deleteDoc, doc, serverTimestamp } from 'firebase/firestore';
 import { db } from '../firebase';
-import { buildPaymentTransaction, getAutomaticPaymentId } from '../lib/paymentTransactions';
+import { saveMovement, movementError } from '../lib/finance';
+import { occurrences, cents, dayKey, period, cardCommitments } from '../../functions/calendar';
+import { parseDopToMinorUnits } from '../utils/money';
 import BottomNav from './BottomNav';
 
 const FREQUENCIES = [
@@ -22,92 +24,6 @@ function getUserTimezone() {
 /** Generate a month key like "2026-02" */
 function monthKey(year, month) {
     return `${year}-${String(month + 1).padStart(2, '0')}`;
-}
-
-/** Get current month key */
-function currentMonthKey() {
-    const d = new Date();
-    return monthKey(d.getFullYear(), d.getMonth());
-}
-
-/**
- * Get all due month keys for a recurring item from its start date until a target month.
- * This handles weekly/biweekly/monthly frequencies properly.
- */
-function getDueMonthKeys(startDate, frequency, upToYear, upToMonth) {
-    const result = new Set();
-    const start = new Date(startDate + 'T12:00:00');
-    const freq = FREQUENCIES.find(f => f.id === frequency);
-    if (!freq) return result;
-    const d = new Date(start);
-    const limit = new Date(upToYear, upToMonth + 1, 0); // last day of target month
-    for (let i = 0; i < 500 && d <= limit; i++) {
-        result.add(monthKey(d.getFullYear(), d.getMonth()));
-        d.setDate(d.getDate() + freq.days);
-    }
-    return result;
-}
-
-/**
- * Calculate the carry-over (unpaid months count) for a recurring item.
- * Checks all months from startDate up to (but NOT including) the current month.
- * Any past month that is NOT in paidMonths is considered "unpaid" and carries over.
- */
-function calcCarryOver(item) {
-    if (item.type === 'credit_card') return { count: 0, amount: 0 };
-    const now = new Date();
-    const curKey = currentMonthKey();
-    const start = item.startDate ? new Date(item.startDate + 'T12:00:00') : null;
-    if (!start) return { count: 0, amount: 0 };
-
-    const paidSet = new Set(item.paidMonths || []);
-    const dueKeys = getDueMonthKeys(item.startDate, item.frequency, now.getFullYear(), now.getMonth());
-
-    let unpaid = 0;
-    dueKeys.forEach(mk => {
-        // Only count PAST months, not the current month
-        if (mk < curKey && !paidSet.has(mk)) unpaid++;
-    });
-
-    return { count: unpaid, amount: unpaid * (item.amount || 0) };
-}
-
-/**
- * Determine the payment status for a recurring item in the CURRENT month
- * Returns: 'paid' | 'pending' | 'overdue'
- */
-function getPaymentStatus(item) {
-    if (!item.active) return 'inactive';
-    const curKey = currentMonthKey();
-    const paidSet = new Set(item.paidMonths || []);
-
-    if (paidSet.has(curKey)) return 'paid';
-
-    // Check if item is due this month
-    const now = new Date();
-    const startStr = item.startDate || now.toISOString().split('T')[0];
-    const freq = item.frequency || 'monthly';
-    const dueKeys = getDueMonthKeys(startStr, freq, now.getFullYear(), now.getMonth());
-
-    // For monthly items, always consider them due every month after start
-    if (!dueKeys.has(curKey)) {
-        // Fallback: if item is monthly and start month <= current month, consider it due
-        const startDate = new Date(startStr + 'T12:00:00');
-        if (freq === 'monthly' && startDate <= now) {
-            // monthly items are always due
-        } else {
-            return 'not-due';
-        }
-    }
-
-    // Due this month but not paid — check if overdue
-    const startDateObj = new Date(startStr + 'T12:00:00');
-    const dueDay = startDateObj.getDate();
-    const paymentDate = new Date(now.getFullYear(), now.getMonth(), dueDay, 23, 59, 59);
-
-    if (now > paymentDate) return 'overdue';
-
-    return 'pending';
 }
 
 function getMonthDays(year, month) {
@@ -129,10 +45,13 @@ export default function RecurringExpenses() {
     const navigate = useNavigate();
     const { currentUser } = useAuth();
 
+    const [currency,setCurrency]=useState('DOP');
+    const [notice, setNotice] = useState('');
+    const [processing, setProcessing] = useState(false);
     const [recurring, setRecurring] = useState([]);
     const [showForm, setShowForm] = useState(false);
     const [editingItem, setEditingItem] = useState(null);
-    const [formData, setFormData] = useState({ name: '', amount: '', category: 'Servicios', frequency: 'monthly', startDate: new Date().toISOString().split('T')[0] });
+    const [formData, setFormData] = useState({ name: '', amount: '', category: 'Servicios', frequency: 'monthly', startDate: dayKey() });
     const [saving, setSaving] = useState(false);
     const [confirmDelete, setConfirmDelete] = useState(null);
     const [openMenu, setOpenMenu] = useState(null);
@@ -161,88 +80,37 @@ export default function RecurringExpenses() {
         });
     }, [currentUser]);
 
-    // ─── Auto-generate Credit Card Recurring Payments ───
-    useEffect(() => {
-        if (!currentUser || !db || creditCards.length === 0) return;
-
-        const curMonth = currentMonthKey();
-        const now = new Date();
-        const year = now.getFullYear();
-        const month = String(now.getMonth() + 1).padStart(2, '0');
-
-        creditCards.forEach(card => {
-            const existing = recurring.find(r => r.type === 'credit_card' && r.cardId === card.id);
-            const fallbackAmount = Number(card.pagoMinimoDOP || card.pagoMinimo || card.balanceDOP || card.balanceALaFecha || 0);
-
-            if (!existing) {
-                const dueDay = parseInt(card.fechaLimitePago || 15) || 15;
-                addDoc(collection(db, 'users', currentUser.uid, 'recurring'), {
-                    type: 'credit_card',
-                    cardId: card.id,
-                    name: `TC ${card.name || 'Tarjeta'}`,
-                    amount: fallbackAmount,
-                    category: 'Tarjetas',
-                    frequency: 'monthly',
-                    startDate: `${year}-${month}-${String(dueDay).padStart(2, '0')}`,
-                    active: true,
-                    paidMonths: [],
-                    lastAutoMonth: curMonth,
-                    createdAt: serverTimestamp(),
-                    timezone: getUserTimezone(),
-                }).catch(console.error);
-            } else {
-                // Auto update amount for a new month if it hasn't been paid yet
-                if (existing.lastAutoMonth !== curMonth && !(existing.paidMonths || []).includes(curMonth)) {
-                    updateDoc(doc(db, 'users', currentUser.uid, 'recurring', existing.id), {
-                        amount: fallbackAmount,
-                        lastAutoMonth: curMonth
-                    }).catch(console.error);
-                }
-            }
-        });
-    }, [creditCards, recurring, currentUser]);
-
-    // ─── Calculate enriched items with status and carry-over (memoized) ───
+    const selectedMonth = monthKey(viewYear, viewMonth);
+    const todayKey = dayKey(today);
     const enrichedItems = useMemo(() => {
-        return recurring.filter(r => !r.isDeleted).map(item => {
-            const status = getPaymentStatus(item);
-            const carryOver = calcCarryOver(item);
-            const totalDue = (item.amount || 0) + carryOver.amount;
-            return { ...item, status, carryOver, totalDue };
+        const items = selectedMonth === period() ? cardCommitments(recurring, creditCards, selectedMonth, currency)
+            : recurring.filter(item => item.type !== 'credit_card');
+        return items.filter(item => !item.isDeleted && (item.currency || 'DOP') === currency).map(item => {
+            const dues = occurrences(item, selectedMonth);
+            const open = dues.filter(due => !due.paid);
+            const status = !item.active ? 'inactive' : !dues.length ? 'not-due' : !open.length ? 'paid'
+                : open.some(due => due.date < todayKey) ? 'overdue' : 'pending';
+            return { ...item, status, dues, pendingMinor: open.reduce((sum, x) => sum + cents(x.pendingAmount), 0) };
         });
-    }, [recurring]);
+    }, [recurring, creditCards, selectedMonth, todayKey, currency]);
 
-    // ─── Calendar dots with overdue coloring ───
     const calendarDots = useMemo(() => {
         const dots = {};
-        const { totalDays } = getMonthDays(viewYear, viewMonth);
-        enrichedItems.forEach(r => {
-            if (!r.active) return;
-            const start = r.startDate ? new Date(r.startDate + 'T12:00:00') : new Date();
-            const freq = FREQUENCIES.find(f => f.id === r.frequency);
-            if (!freq) return;
-            const d = new Date(start);
-            for (let i = 0; i < 200; i++) {
-                if (d.getFullYear() === viewYear && d.getMonth() === viewMonth) {
-                    const day = d.getDate();
-                    if (day >= 1 && day <= totalDays) {
-                        if (!dots[day]) dots[day] = [];
-                        dots[day].push({ name: r.name, amount: r.amount, status: r.status, category: r.category });
-                    }
-                }
-                if (d.getFullYear() > viewYear || (d.getFullYear() === viewYear && d.getMonth() > viewMonth)) break;
-                d.setDate(d.getDate() + freq.days);
+        for (const row of enrichedItems) {
+            for (const due of row.dues) {
+                const day = Number(due.date.slice(-2));
+                (dots[day] ||= []).push({ name: row.name, status: due.paid ? 'paid' : due.date < todayKey ? 'overdue' : 'pending' });
             }
-        });
+        }
         return dots;
-    }, [enrichedItems, viewMonth, viewYear]);
+    }, [enrichedItems, todayKey]);
 
     const { startDay, totalDays } = getMonthDays(viewYear, viewMonth);
 
-    const formatMoney = useCallback(n => new Intl.NumberFormat('es-DO').format(n), []);
+    const formatMoney = useCallback(n => new Intl.NumberFormat('es-DO', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(n), []);
 
     const resetForm = () => {
-        setFormData({ name: '', amount: '', category: 'Servicios', frequency: 'monthly', startDate: new Date().toISOString().split('T')[0] });
+        setFormData({ name: '', amount: '', category: 'Servicios', frequency: 'monthly', startDate: dayKey() });
         setEditingItem(null);
         setShowForm(false);
     };
@@ -255,7 +123,7 @@ export default function RecurringExpenses() {
             amount: String(item.amount || ''),
             category: item.category || 'Servicios',
             frequency: item.frequency || 'monthly',
-            startDate: item.startDate || new Date().toISOString().split('T')[0],
+            startDate: item.startDate || dayKey(),
         });
         setShowForm(true);
     };
@@ -263,11 +131,17 @@ export default function RecurringExpenses() {
     // ─── Save (create or update) ───
     const handleSave = async () => {
         if (!formData.name.trim() || !formData.amount || !currentUser) return;
+        if (!parseDopToMinorUnits(formData.amount) || !formData.startDate) {
+            setNotice('Indica una fecha y un importe positivo con hasta dos decimales.');
+            return;
+        }
+        setNotice('');
         setSaving(true);
         try {
             const payload = {
                 name: formData.name.trim(),
-                amount: parseFloat(formData.amount),
+                amount: parseDopToMinorUnits(formData.amount) / 100,
+                currency,
                 category: formData.category,
                 frequency: formData.frequency,
                 startDate: formData.startDate,
@@ -285,7 +159,7 @@ export default function RecurringExpenses() {
                 });
             }
             resetForm();
-        } catch { /* intentionally empty */ }
+        } catch { setNotice('No pudimos guardar los cambios. Inténtalo de nuevo.'); }
         setSaving(false);
     };
 
@@ -301,93 +175,28 @@ export default function RecurringExpenses() {
         setConfirmDelete(null);
     };
 
-    // ─── Mark as paid/unpaid for current month ───
-    const togglePaid = async (item) => {
-        if (!currentUser || !db) return;
-        const curKey = currentMonthKey();
-        const paidMonths = [...(item.paidMonths || [])];
-        const isPaying = !paidMonths.includes(curKey);
-        const batch = writeBatch(db);
-        const recurringRef = doc(db, 'users', currentUser.uid, 'recurring', item.id);
-        const paymentRef = doc(
-            db,
-            'transactions',
-            getAutomaticPaymentId(currentUser.uid, 'recurring', item.id, curKey),
-        );
-
-        if (!isPaying) {
-            const idx = paidMonths.indexOf(curKey);
-            paidMonths.splice(idx, 1);
-            const paymentSnapshot = await getDoc(paymentRef);
-            if (paymentSnapshot.exists()) batch.delete(paymentRef);
-        } else {
-            paidMonths.push(curKey);
-            if (Number(item.amount) > 0) {
-                batch.set(paymentRef, buildPaymentTransaction({
-                    userId: currentUser.uid,
-                    amount: item.amount,
-                    category: item.category || 'Otros',
-                    note: `Pago recurrente: ${item.name}`,
-                    sourceType: 'recurring',
-                    sourceId: item.id,
-                    extra: {
-                        recurringId: item.id,
-                        paymentStatus: 'paid',
-                    },
-                }));
-            }
-        }
-
-        if (item.type === 'credit_card' && item.cardId) {
-            const card = creditCards.find(c => c.id === item.cardId);
-            if (card) {
-                const currentBalance = Number(card.balanceDOP || card.balanceALaFecha || card.balance || 0);
-                const nextBalance = isPaying
-                    ? Math.max(0, currentBalance - Number(item.amount || 0))
-                    : currentBalance + Number(item.amount || 0);
-                const cardRef = doc(db, 'users', currentUser.uid, 'creditCards', item.cardId);
-                batch.update(cardRef, {
-                    ...(card.balanceDOP !== undefined && { balanceDOP: nextBalance }),
-                    ...(card.balanceALaFecha !== undefined && { balanceALaFecha: nextBalance }),
-                    ...(card.balance !== undefined && { balance: nextBalance }),
-                });
-            }
-        }
-
-        batch.update(recurringRef, { paidMonths, pagos_abonados: 0 });
-        await batch.commit();
-    };
-
-    // ─── Mark all previous months as paid (clear carry-over) ───
-    const payAllCarryOver = async (item) => {
-        if (!currentUser || !db || item.carryOver.count === 0) return;
-        const now = new Date();
-        const curKey = currentMonthKey();
-        const dueKeys = getDueMonthKeys(item.startDate || now.toISOString().split('T')[0], item.frequency, now.getFullYear(), now.getMonth());
-        const paidMonths = new Set(item.paidMonths || []);
-
-        dueKeys.forEach(mk => {
-            if (mk < curKey) paidMonths.add(mk);
-        });
-
-        await updateDoc(doc(db, 'users', currentUser.uid, 'recurring', item.id), { paidMonths: Array.from(paidMonths) });
+    const togglePaid = async (item, due) => {
+        if (processing || !currentUser) return;
+        const existing = due.paid && item.paymentsByDate?.[due.date]?.transactionId;
+        const message = existing ? '¿Anular el registro de este pago?'
+            : '¿Registrar hoy ' + currency + ' ' + formatMoney(due.pendingAmount) + ' por el vencimiento del ' + due.date + '?';
+        if (!window.confirm(message + ' Solo cambia tus registros en Freenanzas.')) return;
+        setProcessing(true);
+        setNotice('');
+        try {
+            await saveMovement(existing ? { action: 'undo', transactionId: existing }
+                : { action: 'recurring', currency, sourceId: item.id, dueDate: due.date, amountMinor: cents(due.pendingAmount) });
+        } catch (error) { setNotice(movementError(error)); }
+        finally { setProcessing(false); }
     };
 
     const prevMonth = () => { if (viewMonth === 0) { setViewMonth(11); setViewYear(viewYear - 1); } else setViewMonth(viewMonth - 1); };
     const nextMonth = () => { if (viewMonth === 11) { setViewMonth(0); setViewYear(viewYear + 1); } else setViewMonth(viewMonth + 1); };
 
-    // ─── Totals (memoized) ───
-    const { totalMonthly, totalCarryOver, overdueCount } = useMemo(() => {
-        let monthly = 0, carry = 0, pending = 0, overdue = 0;
-        enrichedItems.forEach(r => {
-            if (!r.active) return;
-            monthly += r.amount || 0;
-            carry += r.carryOver.amount;
-            if (r.status === 'pending' || r.status === 'overdue') pending += r.totalDue;
-            if (r.status === 'overdue') overdue++;
-        });
-        return { totalMonthly: monthly, totalCarryOver: carry, totalPending: pending, overdueCount: overdue };
-    }, [enrichedItems]);
+    const allDues = enrichedItems.flatMap(r => r.dues);
+    const totalMonthly = allDues.reduce((sum, d) => sum + cents(d.amount), 0) / 100;
+    const totalPending = allDues.reduce((sum, d) => sum + cents(d.pendingAmount), 0) / 100;
+    const overdueCount = allDues.filter(d => !d.paid && d.date < todayKey).length;
 
     return (
         <div className="flex flex-col min-h-screen bg-[#f5f7f6]">
@@ -402,6 +211,11 @@ export default function RecurringExpenses() {
             </header>
 
             <div className="pt-28 pb-28 px-5 space-y-5">
+                <label className="flex items-center justify-between text-sm text-slate-800">Calendario por moneda
+                    <select className="rounded-xl border-slate-200" disabled={showForm||saving||processing} value={currency} onChange={e=>{setCurrency(e.target.value);setNotice('');}}>
+                        <option>DOP</option><option>USD</option>
+                    </select>
+                </label>
                 {/* Calendar */}
                 <div className="bg-white rounded-[28px] p-5 shadow-[0_4px_20px_-4px_rgba(0,0,0,0.05)]">
                     <div className="flex items-center justify-between mb-4">
@@ -442,24 +256,11 @@ export default function RecurringExpenses() {
                 {/* Summary Card */}
                 <div className={`rounded-3xl p-5 shadow-lg ${overdueCount > 0 ? 'bg-gradient-to-r from-red-500 to-rose-600' : 'bg-gradient-to-r from-indigo-500 to-purple-600'}`}>
                     <p className="text-white/80 text-xs font-bold uppercase tracking-wider mb-1">Total Comprometido Mensual</p>
-                    <p className="text-3xl font-extrabold text-white">RD$ {formatMoney(totalMonthly)}</p>
+                    <p className="text-3xl font-extrabold text-white">{currency} {formatMoney(totalMonthly)}</p>
                     <p className="text-white/70 text-xs mt-1">{enrichedItems.filter(r => r.active).length} pagos activos · TZ: {getUserTimezone()}</p>
 
-                    {totalCarryOver > 0 && (
-                        <div className="mt-3 bg-white/15 rounded-xl px-4 py-2">
-                            <div className="flex justify-between items-center">
-                                <span className="text-white/90 text-xs font-bold">⚠️ Saldo vencido arrastrado</span>
-                                <span className="text-white text-sm font-extrabold">+ RD$ {formatMoney(totalCarryOver)}</span>
-                            </div>
-                            <p className="text-white/70 text-[10px] mt-0.5">De meses anteriores no pagados</p>
-                        </div>
-                    )}
-                    {totalCarryOver > 0 && (
-                        <div className="mt-2 bg-white/10 rounded-xl px-4 py-2 flex justify-between items-center">
-                            <span className="text-white text-xs font-bold">Total pendiente real:</span>
-                            <span className="text-white text-lg font-extrabold">RD$ {formatMoney(totalMonthly + totalCarryOver)}</span>
-                        </div>
-                    )}
+                    <p className="mt-2 font-bold text-white">Por registrar · {currency} {formatMoney(totalPending)}</p>
+                    <p className="text-xs text-white/90">Cambia de mes para consultar otros vencimientos. Las fechas pendientes no acreditan una deuda.</p>
                     {overdueCount > 0 && (
                         <p className="text-white text-xs font-bold mt-2">🔴 {overdueCount} pago{overdueCount > 1 ? 's' : ''} vencido{overdueCount > 1 ? 's' : ''} este mes</p>
                     )}
@@ -470,7 +271,7 @@ export default function RecurringExpenses() {
                     <div className="bg-white rounded-[28px] p-5 shadow-[0_4px_20px_-4px_rgba(0,0,0,0.05)] space-y-4 animate-in slide-in-from-top duration-300">
                         <h3 className="font-bold text-gray-900">{editingItem ? 'Editar Pago Recurrente' : 'Nuevo Pago Recurrente'}</h3>
                         <input value={formData.name} onChange={e => setFormData({ ...formData, name: e.target.value })} placeholder="Nombre (ej. Netflix, Luz)" className="w-full bg-gray-50 rounded-2xl px-4 py-3 text-sm font-medium focus:ring-2 focus:ring-primary/30 outline-none border-none" />
-                        <input type="number" value={formData.amount} onChange={e => setFormData({ ...formData, amount: e.target.value })} placeholder="Monto (RD$)" className="w-full bg-gray-50 rounded-2xl px-4 py-3 text-sm font-medium focus:ring-2 focus:ring-primary/30 outline-none border-none" />
+                        <input type="number" value={formData.amount} onChange={e => setFormData({ ...formData, amount: e.target.value })} placeholder={'Monto ('+currency+')'} className="w-full bg-gray-50 rounded-2xl px-4 py-3 text-sm font-medium focus:ring-2 focus:ring-primary/30 outline-none border-none" />
                         <select value={formData.category} onChange={e => setFormData({ ...formData, category: e.target.value })} className="w-full bg-gray-50 rounded-2xl px-4 py-3 text-sm font-medium focus:ring-2 focus:ring-primary/30 outline-none border-none">
                             {['Servicios', 'Renta', 'Transporte', 'Educación', 'Salud', 'Ocio', 'Comida', 'Otros'].map(c => <option key={c} value={c}>{c}</option>)}
                         </select>
@@ -488,6 +289,7 @@ export default function RecurringExpenses() {
                     </div>
                 )}
 
+                {notice && <p role="alert" className="sticky top-24 z-20 rounded-xl bg-red-50 p-3 text-red-800">{notice}</p>}
                 {/* List with statuses */}
                 <div>
                     {(() => {
@@ -498,18 +300,12 @@ export default function RecurringExpenses() {
                             const cfg = STATUS_CONFIG[r.status] || STATUS_CONFIG.pending;
                             const isPaidThisMonth = r.status === 'paid';
                             const isOverdue = r.status === 'overdue';
-                            const hasCarryOver = r.carryOver.count > 0;
                             const menuOpen = openMenu === r.id;
 
                             return (
                                 <div key={r.id} className={`bg-white rounded-[24px] p-5 shadow-sm transition-all ${isOverdue ? 'ring-2 ring-red-300 bg-red-50/40' : isPaidThisMonth ? 'ring-1 ring-green-200 bg-green-50/30' : ''} ${!r.active ? 'opacity-50' : ''}`}>
                                     <div className="flex items-center gap-4">
-                                        <button onClick={() => togglePaid(r)} disabled={!r.active || r.status === 'not-due'} className={`w-12 h-12 rounded-2xl flex items-center justify-center transition-all shrink-0 active:scale-90 ${isPaidThisMonth ? 'bg-green-100' : isOverdue ? 'bg-red-100' : 'bg-indigo-100'}`}>
-                                            <span className={`material-symbols-rounded text-2xl ${isPaidThisMonth ? 'text-green-600' : isOverdue ? 'text-red-500' : 'text-indigo-500'}`}>
-                                                {isPaidThisMonth ? 'check_circle' : 'radio_button_unchecked'}
-                                            </span>
-                                        </button>
-
+                                        <span className="material-symbols-rounded text-emerald-700">{isPaidThisMonth ? 'check_circle' : 'event'}</span>
                                         <div className="flex-1 min-w-0">
                                             <h4 className="font-bold text-gray-900 truncate">{r.name}</h4>
                                             <p className="text-xs text-gray-400">{FREQUENCIES.find(f => f.id === r.frequency)?.label || r.frequency} · {r.category} · {isOverdue ? 'Vencido el día' : 'Próximo cobro el día'} {r.startDate ? new Date(r.startDate + 'T12:00:00').getDate() : '?'}</p>
@@ -520,8 +316,8 @@ export default function RecurringExpenses() {
                                         </div>
 
                                         <div className="text-right shrink-0 flex flex-col items-end gap-1">
-                                            <p className={`font-extrabold ${isOverdue ? 'text-red-600' : 'text-gray-900'}`}>RD$ {formatMoney(r.amount)}</p>
-                                            <div className="relative">
+                                            <p className={`font-extrabold ${isOverdue ? 'text-red-600' : 'text-gray-900'}`}>{currency} {formatMoney(r.amount)}</p>
+                                            <div className={r.type === 'credit_card' ? 'hidden' : 'relative'}>
                                                 <button
                                                     onClick={(e) => { e.stopPropagation(); setOpenMenu(menuOpen ? null : r.id); }}
                                                     className="w-8 h-8 flex items-center justify-center rounded-full hover:bg-gray-100 active:scale-90 transition-all"
@@ -554,21 +350,18 @@ export default function RecurringExpenses() {
                                         </div>
                                     </div>
 
-                                    {hasCarryOver && r.active && (
-                                        <div className="mt-3 bg-red-50 rounded-xl px-4 py-3 border border-red-100">
-                                            <div className="flex justify-between items-start">
-                                                <div>
-                                                    <p className="text-[10px] text-red-600 font-bold uppercase">Arrastre de saldo vencido</p>
-                                                    <p className="text-xs text-red-800 mt-0.5">Cuota actual: <b>RD$ {formatMoney(r.amount)}</b></p>
-                                                    <p className="text-xs text-red-800">Saldo anterior ({r.carryOver.count} mes{r.carryOver.count > 1 ? 'es' : ''}): <b>RD$ {formatMoney(r.carryOver.amount)}</b></p>
-                                                    <p className="text-sm text-red-900 font-extrabold mt-1">Total a pagar: RD$ {formatMoney(r.totalDue)}</p>
-                                                </div>
-                                                <button onClick={() => payAllCarryOver(r)} className="bg-red-600 text-white text-[10px] font-bold px-3 py-1.5 rounded-xl active:scale-95 transition-transform shrink-0 mt-1">
-                                                    Saldar
-                                                </button>
-                                            </div>
+                                    {r.dues.map(due => (
+                                        <div key={due.date} className="mt-2 flex items-center justify-between border-t pt-2 gap-2 text-sm">
+                                            <span>{due.date.slice(8)} {MONTHS[viewMonth].slice(0,3)} · {currency} {formatMoney(due.paid ? due.amount : due.pendingAmount)}</span>
+                                            {r.type === 'credit_card'
+                                                ? <button onClick={() => navigate('/cards')} className="py-2 font-bold text-indigo-700">Ver tarjeta</button>
+                                                : <button onClick={() => togglePaid(r, due)}
+                                                    disabled={processing || (due.paid && !r.paymentsByDate?.[due.date])}
+                                                    className="rounded-xl px-3 py-2 font-semibold bg-emerald-50 text-emerald-800 disabled:opacity-60">
+                                                    {due.paid ? (r.paymentsByDate?.[due.date] ? 'Deshacer pago' : 'Registrado') : 'Registrar pago'}
+                                                </button>}
                                         </div>
-                                    )}
+                                    ))}
                                     {confirmDelete === r.id && (
                                         <div className="mt-3 bg-gradient-to-b from-red-50 to-white rounded-2xl px-5 py-4 border border-red-200 shadow-sm">
                                             <div className="flex items-center gap-2 mb-2">

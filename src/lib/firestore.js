@@ -14,9 +14,10 @@ import {
   where,
   writeBatch,
 } from 'firebase/firestore'
+import { watchLedger } from './ledgerFeed'
 import { db } from '../firebase'
 import { DEFAULT_BUDGETS, getCategoryById } from '../data/categories'
-import { getMonthKey } from '../utils/date'
+import { getMonthKey, localDateKey } from '../utils/date'
 import { getTrialEndsAt } from '../utils/trial'
 
 export const ensureUserProfile = async (user) => {
@@ -62,7 +63,7 @@ export const addTransaction = async ({ userId, type, amount, categoryId }) => {
     currency: 'DOP',
     categoryId,
     categoryLabel: category?.label ?? 'Sin categoria',
-    date: now.toISOString().slice(0, 10),
+    date: localDateKey(now),
     monthKey: getMonthKey(now),
     timestamp: serverTimestamp(),
   })
@@ -70,12 +71,12 @@ export const addTransaction = async ({ userId, type, amount, categoryId }) => {
 
 export const subscribeTransactions = (userId, onData, onError, limitCount = 20) => {
   if (!userId) return () => { }
+  if (limitCount == null) return watchLedger(userId, ({ rows, cursor, meta }) => onData(rows, cursor, true, meta), onError)
   const transactionsRef = collection(db, 'transactions')
   const q = query(
     transactionsRef,
     where('userId', '==', userId),
-    // Complete reports include legacy rows that have no timestamp field.
-    ...(limitCount == null ? [] : [orderBy('timestamp', 'desc'), limit(limitCount)]),
+    orderBy('timestamp', 'desc'), limit(limitCount),
   )
 
   return onSnapshot(
@@ -90,12 +91,8 @@ export const subscribeTransactions = (userId, onData, onError, limitCount = 20) 
           createdAt: docData.timestamp?.toDate?.() ?? null,
         }
       })
-      if (limitCount == null) {
-        const sortTime = tx => tx.date ? Date.parse(`${tx.date}T12:00:00`) || 0 : tx.createdAt?.getTime?.() || 0
-        data.sort((a, b) => sortTime(b) - sortTime(a) || String(a.id).localeCompare(String(b.id)))
-      }
       const lastVisible = snapshot.docs[snapshot.docs.length - 1] || null
-      onData(data, lastVisible, limitCount == null || snapshot.docs.length < limitCount, { fromCache: snapshot.metadata?.fromCache ?? false, hasPendingWrites: snapshot.metadata?.hasPendingWrites ?? false })
+      onData(data, lastVisible, snapshot.docs.length < limitCount, { fromCache: snapshot.metadata?.fromCache ?? false, hasPendingWrites: snapshot.metadata?.hasPendingWrites ?? false })
     },
     onError,
   )

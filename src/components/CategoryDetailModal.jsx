@@ -14,15 +14,15 @@ import { sumTransactionAmounts } from '../utils/transactionTotals';
  * @param {Array} props.transactions - Todas las transacciones del usuario
  * @param {Object} props.iconData - { icon, color, bg, bar } de la categoría
  */
-export default function CategoryDetailModal({ isOpen, onClose, categoryName, transactions, iconData }) {
+export default function CategoryDetailModal({ isOpen, onClose, categoryName, transactions, iconData, currency = 'DOP' }) {
     // ─── Filtrar transacciones de esta categoría ───
     const filtered = useMemo(() => {
         if (!categoryName || !transactions) return [];
         return transactions
             .filter((tx) => tx.category === categoryName && tx.type === 'expense')
             .sort((a, b) => {
-                const dateA = a.timestamp?.toDate?.() || new Date(a.date || 0);
-                const dateB = b.timestamp?.toDate?.() || new Date(b.date || 0);
+                const dateA = a.date ? new Date(a.date+'T12:00:00') : a.timestamp?.toDate?.() || new Date(0);
+                const dateB = b.date ? new Date(b.date+'T12:00:00') : b.timestamp?.toDate?.() || new Date(0);
                 return dateB - dateA;
             });
     }, [categoryName, transactions]);
@@ -31,7 +31,7 @@ export default function CategoryDetailModal({ isOpen, onClose, categoryName, tra
     const total = useMemo(() => sumTransactionAmounts(filtered), [filtered]);
 
     const formatTxDate = (tx) => {
-        if (tx.timestamp?.toDate) {
+        if (!tx.date && tx.timestamp?.toDate) {
             return tx.timestamp.toDate().toLocaleDateString('es-DO', { day: '2-digit', month: 'short', year: 'numeric' });
         }
         if (tx.date) {
@@ -84,7 +84,7 @@ export default function CategoryDetailModal({ isOpen, onClose, categoryName, tra
                         {/* Total */}
                         <div className="mt-4 bg-gradient-to-r from-gray-50 to-gray-100/50 rounded-2xl p-4 flex items-center justify-between">
                             <span className="text-sm font-semibold text-gray-500">Total gastado</span>
-                            <span className="text-xl font-extrabold text-gray-900">RD$ {formatMoney(total)}</span>
+                            <span className="text-xl font-extrabold text-gray-900">{currency} {formatMoney(total)}</span>
                         </div>
                     </div>
 

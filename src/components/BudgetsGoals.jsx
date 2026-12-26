@@ -1,4 +1,5 @@
-import { projectPostedTransactions } from '../utils/accounting';
+import { dayKey } from '../../functions/calendar';
+import { analysePeriod, analyticsRange } from '../utils/analytics';
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../hooks/useAuth';
@@ -48,7 +49,16 @@ export default function Analytics() {
     const { currentUser } = useAuth();
     const [periodTab, setPeriodTab] = useState('mensual');
 
-    const [allTransactions, setAllTransactions] = useState([]);
+    const [rows,setRows]=useState([]);
+    const [problem,setProblem]=useState(false);
+    const [currency,setCurrency]=useState('DOP');
+    const [today,setToday]=useState(()=>dayKey());
+    useEffect(()=>{
+        const timer=setInterval(()=>setToday(dayKey()),60000);
+        return ()=>clearInterval(timer);
+    },[]);
+    const range=useMemo(()=>analyticsRange(today,periodTab==='semanal'),[today,periodTab]);
+    const {current:allTransactions,incomeChange,expenseChange,line}=useMemo(()=>analysePeriod(rows,currency,range),[rows,currency,range]);
     const [customCategories, setCustomCategories] = useState([]);
     const [showAllCats, setShowAllCats] = useState(false);
 
@@ -58,13 +68,15 @@ export default function Analytics() {
     // ─── Fetch transactions ───
     useEffect(() => {
         if (!currentUser || !db) return;
-        const q = query(collection(db, 'transactions'), where('userId', '==', currentUser.uid));
+        const q = query(collection(db, 'transactions'), where('userId', '==', currentUser.uid),
+            where('date','>=',range.previousStart),where('date','<=',range.end));
         const unsubscribe = onSnapshot(q, (snapshot) => {
             const txs = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
-            setAllTransactions(projectPostedTransactions(txs));
-        });
+            setRows(txs);
+            setProblem(false);
+        },()=>{setRows([]);setProblem(true);});
         return unsubscribe;
-    }, [currentUser]);
+    }, [currentUser,range]);
 
     // ─── Fetch custom categories ───
     useEffect(() => {
@@ -104,7 +116,7 @@ export default function Analytics() {
     const { totalIncome, totalExpense, categorySpending } = useMemo(() => {
         const expenses = allTransactions.filter((tx) => tx.type === 'expense');
         const incomes = allTransactions.filter((tx) => tx.type === 'income');
-        const catMap = {};
+        const catMap = Object.create(null);
 
         allTransactions.forEach(tx => {
             if (tx.type === 'expense') {
@@ -124,26 +136,28 @@ export default function Analytics() {
     const unclassifiedExpenseCount = allTransactions.filter((tx) => tx.type === 'expense' && (!tx.category || tx.category === 'Sin clasificar')).length;
 
     const formatMoney = useCallback((amount) => {
-        return new Intl.NumberFormat('es-DO', { minimumFractionDigits: 0, maximumFractionDigits: 0 }).format(amount);
+        return new Intl.NumberFormat('es-DO', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(amount);
     }, []);
 
-    const percentSpent = totalIncome > 0 ? Math.min(Math.round((totalExpense / totalIncome) * 100), 100) : 0;
+    const percentSpent = totalIncome > 0 ? Math.round((totalExpense / totalIncome) * 100) : null;
     const balanceAvailable = totalIncome - totalExpense;
 
     // ─── Donut chart segments (memoized) ───
     const CIRCUMFERENCE = 2 * Math.PI * 42; // ~263.89
     const donutSegments = useMemo(() => {
-        if (totalExpense === 0 || categorySpending.length === 0) return [];
+        const positive=categorySpending.filter(cat=>cat.amount>0);
+        const total=positive.reduce((s,c)=>s+c.amount,0);
+        if (!total) return [];
         let accumulated = 0;
-        return categorySpending.map(cat => {
-            const pct = cat.amount / totalExpense;
+        return positive.map(cat => {
+            const pct = cat.amount / total;
             const dash = pct * CIRCUMFERENCE;
             const offset = -accumulated * CIRCUMFERENCE;
             accumulated += pct;
             const { hex } = getIconData(cat.name);
             return { name: cat.name, dash, offset, hex };
         });
-    }, [categorySpending, totalExpense, getIconData, CIRCUMFERENCE]);
+    }, [categorySpending, getIconData, CIRCUMFERENCE]);
 
     // ─── Visible categories (show all or top 4) ───
     const visibleCategories = showAllCats ? categorySpending : categorySpending.slice(0, 4);
@@ -166,15 +180,22 @@ export default function Analytics() {
                 <button onClick={() => navigate(-1)} className="w-10 h-10 flex items-center justify-center rounded-xl hover:bg-black/5 active:scale-95 transition-all">
                     <span className="material-symbols-rounded text-2xl text-gray-800">arrow_back_ios_new</span>
                 </button>
-                <h1 className="text-xl font-bold text-gray-900">Análisis Mensual</h1>
-                <button className="w-10 h-10 flex items-center justify-center rounded-xl hover:bg-black/5 active:scale-95 transition-all">
-                    <span className="material-symbols-rounded text-2xl text-gray-800">more_horiz</span>
+                <h1 className="text-xl font-bold text-gray-900">Análisis {periodTab}</h1>
+                <button aria-label="Mi plan financiero" onClick={()=>navigate('/plan?currency='+currency)} className="w-10 h-10 flex items-center justify-center rounded-xl hover:bg-black/5 active:scale-95 transition-all">
+                    <span className="material-symbols-rounded text-2xl text-gray-800">calendar_month</span>
                 </button>
             </header>
 
             {/* Content Spacer */}
             <div className="pt-28 pb-40 px-5 space-y-5">
 
+                {problem && <p role="alert">No se pudo revisar este periodo. Verifica tu conexión.</p>}
+                <label className="flex items-center justify-between gap-2 text-xs text-slate-600">
+                    {range.start} – {range.end}
+                    <select aria-label="Moneda del análisis" className="rounded-xl border-slate-200 text-sm" value={currency} onChange={e=>setCurrency(e.target.value)}>
+                        <option>DOP</option><option>USD</option>
+                    </select>
+                </label>
                 {/* Tabs Switcher */}
                 <div className="bg-white/50 border border-gray-200/50 p-1.5 rounded-2xl flex max-w-[280px] mx-auto shadow-sm">
                     <button
@@ -199,8 +220,8 @@ export default function Analytics() {
                             <span className="material-symbols-rounded text-primary font-bold text-[18px]">arrow_downward</span>
                             <span className="text-[11px] font-bold text-gray-500 uppercase tracking-wider">Ingresos</span>
                         </div>
-                        <h2 className="text-xl font-extrabold text-gray-900 mb-1">RD$ {formatMoney(totalIncome)}</h2>
-                        <p className="text-[10px] font-semibold text-primary">+12% vs mes ant.</p>
+                        <h2 className="text-xl font-extrabold text-gray-900 mb-1">{currency} {formatMoney(totalIncome)}</h2>
+                        <p className="text-[10px] font-semibold text-primary">{incomeChange}</p>
                     </div>
 
                     {/* Gastos */}
@@ -209,8 +230,8 @@ export default function Analytics() {
                             <span className="material-symbols-rounded text-red-500 font-bold text-[18px]">arrow_upward</span>
                             <span className="text-[11px] font-bold text-gray-500 uppercase tracking-wider">Gastos</span>
                         </div>
-                        <h2 className="text-xl font-extrabold text-gray-900 mb-1">RD$ {formatMoney(totalExpense)}</h2>
-                        <p className="text-[10px] font-semibold text-gray-400">-5% vs mes ant.</p>
+                        <h2 className="text-xl font-extrabold text-gray-900 mb-1">{currency} {formatMoney(totalExpense)}</h2>
+                        <p className="text-[10px] font-semibold text-gray-400">{expenseChange}</p>
                     </div>
                 </div>
 
@@ -240,7 +261,7 @@ export default function Analytics() {
                             </svg>
                             <div className="absolute inset-0 flex flex-col items-center justify-center">
                                 <span className="text-[10px] font-bold text-gray-400 uppercase tracking-widest mb-0.5">Gastado</span>
-                                <span className="text-2xl font-extrabold text-gray-900 leading-none">{percentSpent}%</span>
+                                <span className="text-2xl font-extrabold text-gray-900 leading-none">{percentSpent==null?'—':percentSpent+'%'}</span>
                             </div>
                         </div>
                     </div>
@@ -259,13 +280,13 @@ export default function Analytics() {
 
                     <div className="flex justify-between items-end mb-4 relative z-10">
                         <div>
-                            <p className="text-sm font-semibold text-gray-500 mb-1">Balance Disponible</p>
-                            <h2 className="text-3xl font-extrabold text-gray-900">RD$ {formatMoney(balanceAvailable)}</h2>
+                            <p className="text-sm font-semibold text-gray-500 mb-1">Neto del periodo</p>
+                            <h2 className="text-3xl font-extrabold text-gray-900">{currency} {formatMoney(balanceAvailable)}</h2>
                         </div>
                         <div className={`px-3 py-1.5 rounded-full flex items-center gap-1.5 shadow-sm border ${balanceAvailable >= 0 ? 'bg-[#e6fceb] border-primary/10' : 'bg-red-50 border-red-100'}`}>
                             <span className={`w-1.5 h-1.5 rounded-full animate-pulse ${balanceAvailable >= 0 ? 'bg-primary' : 'bg-red-500'}`}></span>
                             <span className={`text-xs font-bold ${balanceAvailable >= 0 ? 'text-primary-dark' : 'text-red-600'}`}>
-                                {balanceAvailable >= 0 ? 'Saludable' : 'Déficit'}
+                                {balanceAvailable >= 0 ? 'Sin déficit' : 'Déficit'}
                             </span>
                         </div>
                     </div>
@@ -273,8 +294,7 @@ export default function Analytics() {
                     {/* Trend line graphic */}
                     <div className="relative mt-6 mb-2">
                         <svg className="w-full h-12" preserveAspectRatio="none" viewBox="0 0 200 40">
-                            <path
-                                d="M0,35 Q20,30 40,35 T80,25 T120,40 T160,10 T200,30"
+                            <polyline points={line}
                                 fill="none"
                                 stroke="#0df259"
                                 strokeWidth="4"
@@ -283,7 +303,7 @@ export default function Analytics() {
                                 className="drop-shadow-[0_4px_6px_rgba(13,242,89,0.3)]"
                             />
                         </svg>
-                        <p className="text-[10px] font-bold text-gray-400 absolute bottom-[-5px] right-0 bg-white pl-2">Tendencia de ahorro +4%</p>
+                        <p className="text-[10px] font-bold text-gray-400 absolute bottom-[-5px] right-0 bg-white pl-2">Neto acumulado por día</p>
                     </div>
                 </div>
 
@@ -314,7 +334,7 @@ export default function Analytics() {
                         ) : (
                             visibleCategories.map((cat, index) => {
                                 const { icon, color, bg, bar } = getIconData(cat.name);
-                                const progress = totalExpense > 0 ? Math.min((cat.amount / totalExpense) * 100, 100) : 0;
+                                const progress = totalExpense > 0 ? Math.max(0,Math.min((cat.amount / totalExpense) * 100, 100)) : 0;
 
                                 return (
                                     <button
@@ -331,7 +351,7 @@ export default function Analytics() {
                                                 <p className="text-xs font-medium text-gray-400 mt-0.5">{cat.count} {cat.count === 1 ? 'transacción' : 'transacciones'}</p>
                                             </div>
                                             <div className="text-right flex items-center gap-2">
-                                                <p className="font-extrabold text-gray-900">RD$ {formatMoney(cat.amount)}</p>
+                                                <p className="font-extrabold text-gray-900">{currency} {formatMoney(cat.amount)}</p>
                                                 <span className="material-symbols-rounded text-gray-300 text-lg group-hover:text-primary transition-colors">chevron_right</span>
                                             </div>
                                         </div>
@@ -355,10 +375,10 @@ export default function Analytics() {
                 onClose={handleCloseModal}
                 categoryName={selectedCategory}
                 transactions={allTransactions}
-                iconData={selectedIconData}
+                currency={currency} iconData={selectedIconData}
             />
 
-            <p className="mx-6 my-4 text-xs text-gray-500">Resumen en DOP de movimientos contabilizados. Otras monedas y registros sin moneda se consultan por separado en Movimientos.</p>
+            <p className="mx-6 my-4 text-xs text-gray-500">Comparación en {currency} con el periodo anterior, del {range.previousStart} al {range.previousEnd}. La semana comienza el lunes.</p>
             <BottomNav />
         </div>
     );

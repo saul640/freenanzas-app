@@ -16,10 +16,13 @@ import {
     EmailAuthProvider,
     reauthenticateWithCredential
 } from 'firebase/auth';
-import { auth, db } from '../firebase';
+import { auth, db, functions } from '../firebase';
+import { httpsCallable } from 'firebase/functions';
 import { doc, setDoc, getDoc } from 'firebase/firestore';
+import { clearLedgerFeeds } from '../lib/ledgerFeed';
 import { AuthContext } from './AuthContext.js';
 import { onSnapshot } from 'firebase/firestore';
+import { accessLevel, needsVerification } from '../../functions/access';
 import { getTrialEndsAt, TRIAL_DAYS } from '../utils/trial';
 
 const googleProvider = new GoogleAuthProvider();
@@ -208,6 +211,13 @@ export function AuthProvider({ children }) {
         });
 
         const unsubscribe = onAuthStateChanged(auth, async (user) => {
+            clearLedgerFeeds();
+            // Discard entries left by versions that used shared advisor cache keys.
+            try {
+                sessionStorage.removeItem('aiInsights');
+                sessionStorage.removeItem('aiDebtPlan');
+            } catch { /* Storage can be unavailable in private browsing. */ }
+            setUserData(null);
             setUserDataLoading(Boolean(user));
             setCurrentUser(user);
             if (user) {
@@ -256,6 +266,7 @@ export function AuthProvider({ children }) {
             doc(db, 'users', currentUser.uid),
             { includeMetadataChanges: true },
             (docSnap) => {
+                if (!isActive) return;
                 const nextUserData = docSnap.exists() ? docSnap.data() : null;
 
                 if (docSnap.metadata.fromCache && !receivedServerSnapshot) {
@@ -273,6 +284,7 @@ export function AuthProvider({ children }) {
             (error) => {
                 window.clearTimeout(quickCacheFallbackTimer);
                 window.clearTimeout(cacheFallbackTimer);
+                if (!isActive) return;
                 console.error('Error cargando perfil de usuario:', error);
                 setUserData(cachedUserData);
                 setUserDataLoading(false);
@@ -287,42 +299,21 @@ export function AuthProvider({ children }) {
         };
     }, [currentUser]);
 
-    // ── isProUser: Incluye override admin, usuarios pagados, grandfathered y TRIAL ──
-    const isProUser = React.useMemo(() => {
-        if (!userData) return false;
-        if (hasActiveAdminProOverride(userData, statusCheckedAt)) return true;
-        // 1. Grandfathering
-        if (userData.isPro === undefined || userData.isPro === null) return true;
-        // 2. Explícitamente Pro (pagó)
-        if (userData.isPro === true) {
-            // 2a. Si canceló, verificar grace period
-            if (userData.cancelAtPeriodEnd === true && userData.currentPeriodEnd) {
-                const periodEnd = toDate(userData.currentPeriodEnd);
-                if (statusCheckedAt >= periodEnd) return false;
-            }
-            return true;
-        }
-        // 3. Trial (30 días) otorga acceso PRO
-        if (userData.trialEndsAt) {
-            const ends = toDate(userData.trialEndsAt);
-            if (statusCheckedAt < ends) return true;
-        }
-        return false;
-    }, [userData, statusCheckedAt]);
+    const lastCheck = React.useRef(null);
+    useEffect(() => {
+        if (!currentUser || !functions || userDataLoading || !needsVerification(userData, statusCheckedAt.getTime())) return;
+        const previous = lastCheck.current;
+        if (previous?.uid === currentUser.uid && Date.now() - previous.time < 300000) return;
+        lastCheck.current = { uid: currentUser.uid, time: Date.now() };
+        httpsCallable(functions, 'verifyAccountAccess')({}).catch(() => {
+            console.warn('No pudimos comprobar el estado del plan. Se reintentará más adelante.');
+        });
+    }, [currentUser, userData, userDataLoading, statusCheckedAt]);
 
-    // Indica si el usuario está en periodo de prueba (informativo para banners)
-    const isTrialUser = React.useMemo(() => {
-        if (!userData) return false;
-        if (hasActiveAdminProOverride(userData, statusCheckedAt)) return false;
-        if (userData.isPro === true || userData.isPro === undefined || userData.isPro === null) return false;
-        if (userData.trialEndsAt) {
-            const ends = toDate(userData.trialEndsAt);
-            if (statusCheckedAt < ends) return true;
-        }
-        return false;
-    }, [userData, statusCheckedAt]);
+    const level = accessLevel(userData, currentUser?.metadata?.creationTime, statusCheckedAt.getTime());
+    const isProUser = level === 'PRO' || level === 'TRIAL';
+    const isTrialUser = level === 'TRIAL';
 
-    // ── Estado unificado ──
     const userStatus = React.useMemo(() => {
         if (userDataLoading) return 'LOADING';
         if (isTrialUser) return 'TRIAL';

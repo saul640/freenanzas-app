@@ -1,11 +1,11 @@
 // Money is aggregated as integer minor units. Currency groups never imply FX.
 const INTEGER = /^-?\d+$/;
 const isIntegerString = value => typeof value === 'string' && INTEGER.test(value);
-const LEGACY_UNPOSTED = new Set(['pendiente', 'pending', 'authorized', 'autorizado', 'autorizada', 'void', 'voided', 'anulado', 'anulada', 'cancelled', 'canceled', 'cancelado', 'cancelada', 'reversed', 'reverted', 'revertido', 'revertida', 'reversado', 'reversada']);
+const LEGACY_UNPOSTED = new Set(['paid_by_installments', 'pendiente', 'pending', 'authorized', 'autorizado', 'autorizada', 'void', 'voided', 'anulado', 'anulada', 'cancelled', 'canceled', 'cancelado', 'cancelada', 'reversed', 'reverted', 'revertido', 'revertida', 'reversado', 'reversada']);
 const CARD_PAYMENTS = new Set(['credit_card']);
-const TYPES = { income: 'Ingreso', expense: 'Gasto', transfer: 'Transferencia propia', withdrawal: 'Retiro', card_payment: 'Pago de tarjeta', reversal: 'Reversión', adjustment: 'Ajuste' };
+const TYPES = { loan_payment: 'Pago de préstamo', income: 'Ingreso', expense: 'Gasto', transfer: 'Transferencia propia', withdrawal: 'Retiro', card_payment: 'Pago de tarjeta', reversal: 'Reversión', adjustment: 'Ajuste' };
 export const isLedgerTransaction = (tx) => tx?.schemaVersion === 2;
-export const getOperationType = (tx) => isLedgerTransaction(tx) ? tx.operationType || tx.type : CARD_PAYMENTS.has(tx?.paymentSourceType) ? 'card_payment' : tx?.type;
+export const getOperationType = (tx) => isLedgerTransaction(tx) ? tx.operationType || tx.type : CARD_PAYMENTS.has(tx?.paymentSourceType) ? 'card_payment' : tx?.paymentSourceType === 'loan' && Number.isSafeInteger(tx.principalMinor) ? 'loan_payment' : tx?.type;
 export const getOperationLabel = (tx) => TYPES[getOperationType(tx)] || 'Movimiento';
 export const getTransactionCurrency = (tx) => typeof tx?.currency === 'string' && /^[A-Z]{3}$/.test(tx.currency) ? tx.currency : null;
 
@@ -26,12 +26,17 @@ export const getTransactionMoney = (tx) => {
     return { currency, scale, minor };
 };
 
+export const isLegacyUnposted = tx => [tx.estado, tx.status].some(value => typeof value === 'string' && LEGACY_UNPOSTED.has(value.trim().toLowerCase()));
 export const getAccountingEffect = (tx) => {
     const money = getTransactionMoney(tx);
     if (!money) return null;
     const zero = { ...money, incomeMinor: 0n, expenseMinor: 0n };
     const type = getOperationType(tx);
-    if (!isLedgerTransaction(tx) && [tx.estado, tx.status].some(value => typeof value === 'string' && LEGACY_UNPOSTED.has(value.trim().toLowerCase()))) return zero;
+    if (!isLedgerTransaction(tx) && isLegacyUnposted(tx)) return zero;
+    if (type === 'loan_payment' && !isLedgerTransaction(tx)) {
+        const interest = Number.isSafeInteger(tx.interestMinor) && tx.interestMinor >= 0 ? BigInt(tx.interestMinor) : 0n;
+        return { ...zero, expenseMinor: interest };
+    }
     if (isLedgerTransaction(tx)) {
         if (!['settled', 'reversed'].includes(tx.status)) return zero;
         if (tx.accountingEffect || type === 'reversal' || type === 'adjustment') {

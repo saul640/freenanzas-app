@@ -21,7 +21,7 @@ test('las anclas directas existen y no se repiten', () => {
   assert.equal(new Set(ids).size, ids.length, 'IDs repetidos en el HTML');
   const missing = [...new Set(fragments)].filter((fragment) => !ids.includes(fragment));
   assert.deepEqual(missing, [], `Enlaces internos sin destino: ${missing.join(', ')}`);
-  for (const id of ['registro-movimientos', 'importar-csv', 'movimientos-historial', 'presupuestos-metas', 'tarjetas-credito', 'prestamos', 'gastos-recurrentes', 'asesor-ia']) {
+  for (const id of ['plan-financiero', 'conexiones-mcp', 'registro-movimientos', 'importar-csv', 'movimientos-historial', 'presupuestos-metas', 'tarjetas-credito', 'prestamos', 'gastos-recurrentes', 'asesor-ia']) {
     assert.ok(ids.includes(id), `Falta el ancla #${id}`);
   }
 });
@@ -33,7 +33,7 @@ test('el consejo de privacidad documenta ambos iconos y el alcance real', () => 
   assert.match(advice, /aria-hidden="true"/);
   assert.match(advice, /cifras principales visibles/i);
   assert.match(advice, /cifras principales ocultas/i);
-  assert.match(advice, /Otros importes secundarios del Dashboard pueden seguir visibles/);
+  assert.match(advice, /oculta importes, notas de los últimos movimientos y el consejo del día/);
   assert.doesNotMatch(advice, /<button|<input/);
   assert.doesNotMatch(source, /Ocultar Monto \(👁️\)/);
 });

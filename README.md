@@ -4,7 +4,7 @@
 
 ## Guía de usuario
 
-La guía vigente se publica en [https://freenanzas-app.web.app/guia/](https://freenanzas-app.web.app/guia/). Su única fuente editable es `manual_usuario_app.html`; el build la copia a `dist/guia/index.html`. `manual_usuario_app.pdf` es una salida generada de esa fuente, con índice enlazado y marcadores; para actualizarla ejecuta `npm run build` y luego `npm run guide:pdf` (requiere WeasyPrint). Las rutas HTML antiguas redirigen a la guía vigente. Los archivos `GUIA_USUARIO.*` y `manual_usuario_app.md` se conservan como versiones históricas y no se publican como guías actuales.
+La guía vigente se publica en [https://freenanzas-app.web.app/guia/](https://freenanzas-app.web.app/guia/). Su única fuente editable es `manual_usuario_app.html`; el build la copia a `dist/guia/index.html`. `public/manual_usuario_app.pdf` es una salida generada de esa fuente, con índice enlazado y marcadores; para actualizarla ejecuta `npm run build` y luego `npm run guide:pdf` (requiere WeasyPrint). Las rutas HTML antiguas redirigen a la guía vigente. Los archivos `GUIA_USUARIO.*` y `manual_usuario_app.md` se conservan como versiones históricas y no se publican como guías actuales.
 
 App de finanzas personales construida con React + Vite, Firebase (Auth, Firestore, Hosting, Functions) y Gemini AI.
 
@@ -15,11 +15,15 @@ App de finanzas personales construida con React + Vite, Firebase (Auth, Firestor
 - **IA:** Google Gemini vía Firebase Cloud Functions
 - **PWA:** Vite PWA Plugin
 
+## Operación y control de calidad
+
+La [verificación de la actualización](docs/VERIFICACION_2026-12-26.md) explica los cambios contables, permisos, pruebas y recuperación. El acceso de asistentes se gestiona en [Conexiones MCP](https://freenanzas-app.web.app/mcp/connect). El servidor HTTP es `https://freenanzas-app.web.app/mcp`.
+
 ## Desarrollo Local
 
 ```bash
-npm install
-npm --prefix functions install
+npm ci
+npm --prefix functions ci
 npm run dev
 ```
 
@@ -31,9 +35,14 @@ npx firebase-tools functions:secrets:set GEMINI_API_KEY
 
 ## Despliegue
 
+Usa Node 22. Antes de publicar, revisa `functions/.env.example` y mantén las variables de entorno del proyecto fuera de Git. El origen MCP y las opciones de contabilidad y evidencias deben coincidir con la versión ya publicada. Comprueba que los dos planes del servidor coincidan con la web. Los secretos de PayPal y Gemini pertenecen a Secret Manager.
+
 ```bash
 npm run build
-npx firebase-tools deploy --only hosting,functions,firestore:rules,storage
+npm run test:guide
+npx firebase-tools deploy --only functions --project freenanzas-app
+npx firebase-tools deploy --only firestore:rules,storage --project freenanzas-app
+npx firebase-tools deploy --only hosting --project freenanzas-app
 ```
 
 Aplica CORS al bucket de Storage después del primer deploy o cuando cambie `storage.cors.json`:
@@ -72,4 +81,9 @@ formato esperado y consistencia básica con la UI y Cloud Functions.
 | `/users/{uid}/creditCards/` | Tarjetas de crédito |
 | `/users/{uid}/recurring/` | Gastos recurrentes |
 | `/users/{uid}/categories/` | Categorías personalizadas |
-| `/users/{uid}/budgets/` | Presupuestos mensuales |
+| `/users/{uid}/budgets/` | Límites DOP por mes y USD con el sufijo `_USD` |
+| `/users/{uid}/loans/` | Préstamos, capital y cuota vigente |
+| `/users/{uid}/financeRequests/` | Control de reintentos de pagos y operaciones de la web |
+| `/users/{uid}/aiUsage/` | Uso diario y contadores de tokens |
+| `/transactions/{id}/versions/` | Versiones del libro MCP |
+| `/users/{uid}/commitmentPayments/` | Vinculación entre compromisos y operaciones MCP |

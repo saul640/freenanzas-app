@@ -3,30 +3,32 @@ import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../hooks/useAuth';
 import { useLoans } from '../hooks/useLoans';
 import { useDailyInsight } from '../hooks/useDailyInsight';
-import { collection, query, where, onSnapshot } from 'firebase/firestore';
+import { watchLedger } from '../lib/ledgerFeed';
+import { collection, onSnapshot } from 'firebase/firestore';
 import { db } from '../firebase';
 import BottomNav from './BottomNav';
 import PaywallModal from './PaywallModal';
 import { formatDate, getCategoryIcon, getCategoryColor } from '../utils/format';
 import TransactionDetailModal from './TransactionDetailModal';
-import { summarizeTransactions, formatMinorMoney, formatTransactionMoney, getTransactionSign } from '../utils/accounting';
+import { formatMinorMoney, formatTransactionMoney, getTransactionSign } from '../utils/accounting';
 
 export default function Dashboard() {
     const navigate = useNavigate();
     const { currentUser, isProUser, isTrialUser, userData, userStatus, trialDaysLeft, trialDays } = useAuth();
     const { loans } = useLoans(currentUser?.uid);
-    const { insight: dailyInsightText, loading: insightLoading } = useDailyInsight(userData, currentUser);
+    const { insight: dailyInsightText, loading: insightLoading } = useDailyInsight(userData, currentUser, isProUser);
     const canAccessPremium = isProUser || isTrialUser;
 
-    const [transactions, setTransactions] = useState([]);
+    const [report, setReport] = useState(null);
+    const { rows: transactions, balances } = report || { rows: [], balances: [] };
     const [selectedCurrency, setSelectedCurrency] = useState('DOP');
-    const balances = useMemo(() => summarizeTransactions(transactions), [transactions]);
+
     const currentBalance = balances.find(item => (item.currency || 'UNKNOWN') === selectedCurrency) || balances[0] || { currency: 'DOP', scale: 2, incomeMinor: '0', expenseMinor: '0', savingsMinor: '0', spendingExpenseMinor: '0', availableMinor: '0' };
     // Numeric values are only for visual chart ratios; money labels use exact strings.
     const balance = Object.fromEntries(['income', 'expense', 'savings', 'spendingExpense', 'available'].map(key => [key, Number(currentBalance[`${key}Minor`])]));
     balance.unclassifiedCount = transactions.filter(tx => (tx.currency || 'UNKNOWN') === (currentBalance.currency || 'UNKNOWN') && (!tx.category || tx.category === 'Sin clasificar')).length;
-    const balanceMoney = (key) => formatMinorMoney(currentBalance[`${key}Minor`], currentBalance.scale, currentBalance.currency);
     const [showBalance, setShowBalance] = useState(true);
+    const balanceMoney = (key) => !showBalance ? '••••••' : formatMinorMoney(currentBalance[`${key}Minor`], currentBalance.scale, currentBalance.currency);
     const [balanceTab, setBalanceTab] = useState('spending');
     const [selectedTx, setSelectedTx] = useState(null);
     const [creditCards, setCreditCards] = useState([]);
@@ -51,19 +53,10 @@ export default function Dashboard() {
     useEffect(() => {
         if (!currentUser || !db) return;
 
-        const q = query(
-            collection(db, 'transactions'),
-            where('userId', '==', currentUser.uid)
-        );
-
-        const unsubscribe = onSnapshot(q, (snapshot) => {
-            const rows = snapshot.docs.map(doc => ({ ...doc.data(), id: doc.id }));
-            const sortTime = tx => tx.date ? Date.parse(`${tx.date}T12:00:00`) || 0 : tx.timestamp?.toMillis?.() || tx.timestamp?.toDate?.().getTime() || 0;
-            rows.sort((a, b) => sortTime(b) - sortTime(a) || String(a.id).localeCompare(String(b.id)));
-            setTransactions(rows);
-        }, (error) => console.error('Error loading transactions:', error));
-
-        return unsubscribe;
+        return watchLedger(currentUser.uid, snapshot => setReport({ ...snapshot }), () => {
+            setReport(null);
+            console.warn('No pudimos actualizar los movimientos.');
+        });
     }, [currentUser]);
 
     // Load credit cards for modal payment method resolution
@@ -79,7 +72,7 @@ export default function Dashboard() {
     }, [currentUser]);
 
     const userName = currentUser?.displayName?.split(' ')[0] || 'Usuario';
-    const budgetUsed = balance.income > 0 ? Math.min(Math.round((balance.spendingExpense / balance.income) * 100), 100) : 0;
+    const budgetUsed = balance.income > 0 ? Math.round((balance.spendingExpense / balance.income) * 100) : 0;
 
     // Orientación basada únicamente en la información de deuda que registró la persona.
     const recommendation = useMemo(() => {
@@ -158,6 +151,7 @@ export default function Dashboard() {
             {/* Content */}
             <div className="flex-1 overflow-y-auto px-6 space-y-5 pb-40">
 
+                {report?.meta?.fromCache && <p role="status" className="px-6 text-xs">Saldo local pendiente de confirmación con el servidor.</p>}
                 {balances.length > 0 && (
                     <label className="flex items-center justify-between gap-3 text-sm text-gray-600">
                         Resumen por moneda
@@ -177,7 +171,7 @@ export default function Dashboard() {
                             }`}
                     >
                         <span className="material-symbols-rounded text-lg">account_balance_wallet</span>
-                        Para Gastar
+                        Neto registrado
                     </button>
                     <button
                         onClick={() => setBalanceTab('savings')}
@@ -195,9 +189,9 @@ export default function Dashboard() {
                 <div className="relative">
                     {/* Card: Para Gastar */}
                     <div
-                        className={`relative overflow-hidden rounded-3xl p-6 shadow-xl border border-white/10 transition-all duration-500 ease-in-out ${balanceTab === 'spending'
-                            ? 'opacity-100 translate-y-0 pointer-events-auto'
-                            : 'opacity-0 translate-y-4 pointer-events-none absolute inset-0'
+                        className={`overflow-hidden rounded-3xl p-6 shadow-xl border border-white/10 transition-all duration-500 ease-in-out ${balanceTab === 'spending'
+                            ? 'relative opacity-100 translate-y-0 pointer-events-auto'
+                            : 'hidden'
                             } bg-gradient-to-br from-[#0df259] to-emerald-800`}
                     >
                         <div className="absolute -top-16 -right-10 w-40 h-40 bg-white/20 rounded-full blur-3xl" aria-hidden="true"></div>
@@ -206,13 +200,13 @@ export default function Dashboard() {
                         <div className="relative z-10 flex justify-between items-center mb-1">
                             <div className="flex items-center gap-2">
                                 <span className="material-symbols-rounded text-white/80 text-lg">account_balance_wallet</span>
-                                <p className="text-xs text-white/80 font-semibold tracking-wider uppercase">Disponible para Gastar</p>
+                                <p className="text-xs text-white/80 font-semibold tracking-wider uppercase">Neto de movimientos</p>
                             </div>
-                            <button onClick={() => setShowBalance(!showBalance)} className="text-white/90 hover:text-white transition-colors">
+                            <button aria-label={showBalance ? 'Ocultar importes' : 'Mostrar importes'} onClick={() => setShowBalance(!showBalance)} className="text-white/90 hover:text-white transition-colors">
                                 <span className="material-symbols-rounded text-xl">{showBalance ? 'visibility' : 'visibility_off'}</span>
                             </button>
                         </div>
-                        <h2 className="relative z-10 text-4xl font-bold text-white mt-2">
+                        <h2 className="relative z-10 text-3xl font-bold text-white mt-2 break-words tabular-nums">
                             {showBalance ? (
                                 balanceMoney('available')
                             ) : (
@@ -220,7 +214,7 @@ export default function Dashboard() {
                             )}
                         </h2>
                         <div className="relative z-10 flex items-center gap-3 mt-3">
-                            {balance.income > 0 && (
+                            {showBalance && balance.income > 0 && (
                                 <p className="text-sm text-white/90 inline-flex items-center gap-1 bg-white/15 px-2.5 py-1 rounded-full">
                                     <span className="material-symbols-rounded text-sm">trending_up</span>
                                     Activo
@@ -237,9 +231,9 @@ export default function Dashboard() {
 
                     {/* Card: Mis Ahorros */}
                     <div
-                        className={`relative overflow-hidden rounded-3xl p-6 shadow-xl border border-white/10 transition-all duration-500 ease-in-out ${balanceTab === 'savings'
-                            ? 'opacity-100 translate-y-0 pointer-events-auto'
-                            : 'opacity-0 translate-y-4 pointer-events-none absolute inset-0'
+                        className={`overflow-hidden rounded-3xl p-6 shadow-xl border border-white/10 transition-all duration-500 ease-in-out ${balanceTab === 'savings'
+                            ? 'relative opacity-100 translate-y-0 pointer-events-auto'
+                            : 'hidden'
                             } bg-gradient-to-br from-indigo-500 to-violet-800`}
                     >
                         <div className="absolute -top-16 -right-10 w-40 h-40 bg-white/15 rounded-full blur-3xl" aria-hidden="true"></div>
@@ -250,11 +244,11 @@ export default function Dashboard() {
                                 <span className="material-symbols-rounded text-white/80 text-lg">savings</span>
                                 <p className="text-xs text-white/80 font-semibold tracking-wider uppercase">Fondo de Ahorro</p>
                             </div>
-                            <button onClick={() => setShowBalance(!showBalance)} className="text-white/90 hover:text-white transition-colors">
+                            <button aria-label={showBalance ? 'Ocultar importes' : 'Mostrar importes'} onClick={() => setShowBalance(!showBalance)} className="text-white/90 hover:text-white transition-colors">
                                 <span className="material-symbols-rounded text-xl">{showBalance ? 'visibility' : 'visibility_off'}</span>
                             </button>
                         </div>
-                        <h2 className="relative z-10 text-4xl font-bold text-white mt-2">
+                        <h2 className="relative z-10 text-3xl font-bold text-white mt-2 break-words tabular-nums">
                             {showBalance ? (
                                 balanceMoney('savings')
                             ) : (
@@ -269,12 +263,21 @@ export default function Dashboard() {
                             {balance.available > 0 && (
                                 <p className="text-[11px] text-white/70 inline-flex items-center gap-1 bg-white/10 px-2 py-1 rounded-full">
                                     <span className="material-symbols-rounded text-xs">account_balance_wallet</span>
-                                    {balanceMoney('available')} disponible
+                                    {balanceMoney('available')} de neto
                                 </p>
                             )}
                         </div>
                     </div>
                 </div>
+
+                <button type="button" onClick={() => navigate('/plan?currency=' + (currentBalance.currency === 'USD' ? 'USD' : 'DOP'))}
+                    className="flex w-full items-center gap-3 rounded-2xl border border-emerald-100 bg-white p-4 text-left shadow-sm dark:border-slate-700 dark:bg-slate-800">
+                    <span aria-hidden="true" className="material-symbols-rounded rounded-xl bg-emerald-50 p-2 text-emerald-800">calendar_month</span>
+                    <span className="flex-1"><strong className="block text-sm">Mi plan financiero</strong>
+                        <span className="block text-xs text-slate-500 dark:text-slate-300">Disponible, patrimonio y próximos 90 días</span>
+                    </span>
+                    <span aria-hidden="true" className="material-symbols-rounded text-emerald-600">chevron_right</span>
+                </button>
 
                 {/* Insight del día */}
                 <div className="flex items-start gap-3 rounded-2xl border border-amber-100 dark:border-amber-900/50 bg-gradient-to-r from-amber-50 via-amber-50 to-emerald-50 dark:from-slate-800 dark:via-slate-800 dark:to-slate-800 p-4 shadow-sm transition-colors duration-200">
@@ -286,11 +289,11 @@ export default function Dashboard() {
                         )}
                     </div>
                     <div className="flex-1">
-                        <p className="text-[11px] font-semibold uppercase tracking-wider text-amber-700/80 dark:text-amber-400/80 transition-colors duration-200">Insight del dia</p>
+                        <p className="text-[11px] font-semibold uppercase tracking-wider text-amber-700/80 dark:text-amber-400/80 transition-colors duration-200">Consejo del día</p>
                         {insightLoading ? (
                             <p className="text-sm text-amber-900/60 dark:text-slate-400 animate-pulse transition-colors duration-200">Analizando tus finanzas...</p>
                         ) : (
-                            <p className="text-sm text-amber-900 dark:text-slate-300 transition-colors duration-200">{dailyInsightText || "Un presupuesto es decir a tu dinero a dónde ir en lugar de preguntarte a dónde fue."}</p>
+                            <p className="text-sm text-amber-900 dark:text-slate-300 transition-colors duration-200">{!showBalance ? 'Consejo oculto por privacidad' : dailyInsightText || "Un presupuesto es decir a tu dinero a dónde ir en lugar de preguntarte a dónde fue."}</p>
                         )}
                     </div>
                 </div>
@@ -302,7 +305,7 @@ export default function Dashboard() {
                     </div>
                     <h3 className="text-xs font-bold text-gray-400 dark:text-slate-400 uppercase tracking-wider mb-2 transition-colors duration-200">Orientación financiera</h3>
                     <p className="text-sm font-bold text-gray-800 dark:text-indigo-200 mb-1 transition-colors duration-200">{recommendation.title}</p>
-                    <p className="text-xs text-gray-500 dark:text-slate-300 mb-4 pr-10 transition-colors duration-200">{recommendation.content}</p>
+                    <p className="text-xs text-gray-500 dark:text-slate-300 mb-4 pr-10 transition-colors duration-200">{showBalance ? recommendation.content : 'Información oculta por privacidad'}</p>
 
                     <button type="button" onClick={() => setShowDebtGuide(true)} className="inline-flex min-h-11 items-center gap-2 bg-primary text-black text-xs font-bold px-4 py-2.5 rounded-xl active:scale-95 transition-transform shadow-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-800">
                         Abrir guía paso a paso
@@ -422,7 +425,7 @@ export default function Dashboard() {
                         <div className="flex items-center justify-between mb-5 bg-indigo-50 dark:bg-indigo-900/20 rounded-2xl px-4 py-3">
                             <div className="flex items-center gap-2">
                                 <span className="w-2.5 h-2.5 rounded-full bg-indigo-500 shadow-sm shadow-indigo-500/30"></span>
-                                <p className="text-xs font-semibold text-indigo-600 dark:text-indigo-400">Ahorrado este mes</p>
+                                <p className="text-xs font-semibold text-indigo-600 dark:text-indigo-400">Ahorro registrado</p>
                             </div>
                             <p className="font-bold text-indigo-700 dark:text-indigo-300">{balanceMoney('savings')}</p>
                         </div>
@@ -430,7 +433,7 @@ export default function Dashboard() {
 
                     {/* Barra combinada */}
                     <div className="w-full h-3 border border-gray-100/50 bg-gray-50 rounded-full overflow-hidden flex relative shadow-inner">
-                        {balance.income === 0 && balance.spendingExpense === 0 && balance.savings === 0 ? (
+                        {!showBalance || (balance.income === 0 && balance.spendingExpense === 0 && balance.savings === 0) ? (
                             <div className="w-full h-full bg-gray-100" />
                         ) : (
                             <>
@@ -451,7 +454,7 @@ export default function Dashboard() {
                             </>
                         )}
                     </div>
-                    {balance.income > 0 && (
+                    {showBalance && balance.income > 0 && (
                         <div className="mt-4 flex items-center justify-center gap-2">
                             <div className={`px-2.5 py-1 rounded-lg text-xs font-semibold ${budgetUsed > 90 ? 'bg-red-50 text-red-600' : budgetUsed > 70 ? 'bg-yellow-50 text-yellow-600' : 'bg-primary/10 text-primary-dark'}`}>
                                 {budgetUsed}% gastado
@@ -488,12 +491,12 @@ export default function Dashboard() {
                                             <span className="material-symbols-rounded text-xl">{getCategoryIcon(tx.category)}</span>
                                         </div>
                                         <div>
-                                            <p className="font-semibold text-sm dark:text-slate-300">{tx.note || tx.category}</p>
+                                            <p className="font-semibold text-sm dark:text-slate-300">{showBalance ? tx.note || tx.category : 'Movimiento'}</p>
                                             <p className="text-xs text-gray-400 dark:text-slate-500 mt-0.5">{formatDate(tx.date ? new Date(`${tx.date}T12:00:00`) : tx.timestamp)}</p>
                                         </div>
                                     </div>
                                     <span className={`font-bold text-sm ${tx.type === 'expense' ? 'text-gray-800 dark:text-zinc-100' : 'text-primary dark:text-green-400'}`}>
-                                        {getTransactionSign(tx)}{formatTransactionMoney(tx)}
+                                        {showBalance ? getTransactionSign(tx) + formatTransactionMoney(tx) : '••••••'}
                                     </span>
                                 </button>
                             ))}

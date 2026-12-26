@@ -149,6 +149,13 @@ export const suggestCsvColumnMapping = (headers) => {
   };
 };
 
+function resolveCurrency(rawAmount, column, fallback) {
+  const value = String(rawAmount).replace(/[\s(]/g, '');
+  const symbol = /^(?:US\$|USD)/i.test(value) ? 'USD' : /^(?:RD\$|DOP)/i.test(value) ? 'DOP' : null;
+  const declared = String(column || '').toUpperCase().replace(/\s/g, '');
+  return { rowCurrency: declared || symbol || fallback, conflict: Boolean(symbol && declared && declared !== symbol) };
+}
+
 export const mapCsvRows = (matrix, { mapping, dateFormat = 'iso', numberFormat = 'dot', currency = 'DOP' }) => {
   if (!Array.isArray(matrix) || matrix.length < 2) throw new TypeError('El archivo debe incluir encabezados y al menos una fila.');
   const headers = matrix[0].map((header) => String(header ?? '').trim());
@@ -167,19 +174,20 @@ export const mapCsvRows = (matrix, { mapping, dateFormat = 'iso', numberFormat =
       ? selectedSide || { error: [debit?.error, credit?.error].filter(Boolean).join(' ') || 'No hay importe en las columnas de débito o crédito.' }
       : parseCsvAmount(cell('amount'), numberFormat);
     const date = parseCsvDate(cell('date'), dateFormat);
-    const rowCurrency = (cell('currency') || currency).toUpperCase().replace(/\s/g, '');
-    const rawType = cell('type') || (hasSeparateAmounts && selectedSide ? (debit?.amountMinor ? 'gasto' : 'ingreso') : '');
-    const type = parsedAmount.amountMinor ? mapType(rawType, parsedAmount.sign) : null;
-    const errors = [];
-    if (bothSidesUsed) errors.push('La fila tiene importe de débito y de crédito; revisa el archivo o el mapeo.');
-    if (parsedAmount.error) errors.push(parsedAmount.error);
-    if (!date) errors.push('Fecha inválida o incompatible con el formato elegido.');
-    if (!['DOP'].includes(rowCurrency)) errors.push(`Moneda ${rowCurrency} no admitida para importar en el presupuesto actual.`);
-    if (!type) errors.push('No se pudo interpretar el tipo de movimiento.');
-    if (type === 'transfer') errors.push('Las transferencias se gestionan en el flujo de transferencias; no se importan como ingresos o gastos.');
     const rawAmount = hasSeparateAmounts
       ? (debit?.amountMinor ? cell('debit') : cell('credit'))
       : cell('amount');
+    const { rowCurrency, conflict } = resolveCurrency(rawAmount, cell('currency'), currency);
+    const rawType = cell('type') || (hasSeparateAmounts && selectedSide ? (debit?.amountMinor ? 'gasto' : 'ingreso') : '');
+    const type = parsedAmount.amountMinor ? mapType(rawType, parsedAmount.sign) : null;
+    const errors = [];
+    if (conflict) errors.push('La moneda del importe difiere de la columna Moneda.');
+    if (bothSidesUsed) errors.push('La fila tiene importe de débito y de crédito; revisa el archivo o el mapeo.');
+    if (parsedAmount.error) errors.push(parsedAmount.error);
+    if (!date) errors.push('Fecha inválida o incompatible con el formato elegido.');
+    if (!['DOP', 'USD'].includes(rowCurrency)) errors.push(`Moneda ${rowCurrency} no admitida para importar en el presupuesto actual.`);
+    if (!type) errors.push('No se pudo interpretar el tipo de movimiento.');
+    if (type === 'transfer') errors.push('Las transferencias se gestionan en el flujo de transferencias; no se importan como ingresos o gastos.');
     return {
       rowKey: `row-${index + 2}`,
       sourceRow: index + 2,
@@ -217,13 +225,14 @@ export const correctCsvRow = (row, changes, { dateFormat = 'iso', numberFormat =
   const next = { ...row, ...changes };
   const parsedAmount = parseCsvAmount(next.rawAmount, numberFormat);
   const date = parseCsvDate(next.rawDate, dateFormat);
-  const rowCurrency = String(next.rawCurrency || currency).toUpperCase().replace(/\s/g, '');
+  const { rowCurrency, conflict } = resolveCurrency(next.rawAmount, next.rawCurrency, currency);
   const type = parsedAmount.amountMinor ? mapType(next.rawType, parsedAmount.sign) : null;
   const errors = [];
+  if (conflict) errors.push('La moneda del importe difiere de la columna Moneda.');
   if (next.rowStructuralError) errors.push(next.rowStructuralError);
   if (parsedAmount.error) errors.push(parsedAmount.error);
   if (!date) errors.push('Fecha inválida o incompatible con el formato elegido.');
-  if (rowCurrency !== 'DOP') errors.push(`Moneda ${rowCurrency} no admitida para importar en el presupuesto actual.`);
+  if (!['DOP', 'USD'].includes(rowCurrency)) errors.push(`Moneda ${rowCurrency} no admitida para importar en el presupuesto actual.`);
   if (!type) errors.push('No se pudo interpretar el tipo de movimiento.');
   if (type === 'transfer') errors.push('Las transferencias se gestionan en el flujo de transferencias; no se importan como ingresos o gastos.');
   if (!String(next.category || '').trim()) errors.push('Asigna una categoría o selecciona Sin clasificar.');

@@ -18,5 +18,5 @@ export default function PrivateRoute({ children }) {
         );
     }
 
-    return children;
+    return <React.Fragment key={currentUser.uid}>{children}</React.Fragment>;
 }

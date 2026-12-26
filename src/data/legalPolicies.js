@@ -1,7 +1,7 @@
 export const SUPPORT_EMAIL = 'saul640@gmail.com';
 export const SUPPORT_MAILTO = `mailto:${SUPPORT_EMAIL}?subject=Soporte%20Freenanzas`;
 
-const updatedAt = '30 de junio de 2026';
+const updatedAt = '26 de diciembre de 2026';
 
 export const legalPolicies = {
   privacy: {
@@ -34,7 +34,8 @@ export const legalPolicies = {
         heading: 'Servicios externos',
         body: [
           'Freenanzas usa Firebase de Google para autenticación, base de datos, almacenamiento, hosting y funciones backend.',
-          'Las funciones de IA pueden procesarse mediante modelos de Google Gemini. Solo enviamos la información necesaria para responder la acción que solicitas.',
+          'El escaneo, los análisis y el consejo diario pueden usar Google Gemini. El consejo diario puede generarse al abrir Inicio con un plan habilitado. Registramos contadores de uso, modelo y tokens para aplicar límites, sin guardar tus consultas en esos contadores.',
+          'Si autorizas una conexión MCP, el cliente elegido podrá consultar datos y realizar las operaciones que hayas permitido. Revisa sus condiciones antes de autorizarlo. En Perfil puedes consultar y revocar las conexiones. La revocación impide el acceso futuro y no borra las copias que ya haya recibido ese proveedor.',
           'Los pagos y suscripciones se procesan mediante PayPal. Freenanzas no almacena los datos completos de tu tarjeta o cuenta PayPal.'
         ]
       },
@@ -131,13 +132,14 @@ export const legalPolicies = {
         heading: 'Datos que se eliminan',
         body: [
           'Al confirmar la eliminación, Freenanzas intenta borrar tu perfil, cuenta de autenticación, transacciones, presupuestos, categorías, tarjetas, préstamos, pagos recurrentes y foto de perfil almacenada.',
-          'Si tienes una suscripción PayPal activa registrada en la app, intentaremos cancelarla antes de eliminar la cuenta para evitar renovaciones futuras.'
+          'Si tienes una suscripción PayPal vinculada, verificamos que esté cancelada o vencida antes del borrado. Si PayPal no confirma la cancelación, conservas el acceso para poder reintentar.'
         ]
       },
       {
         heading: 'Datos que pueden conservarse temporalmente',
         body: [
-          'Registros técnicos, respaldos, eventos de seguridad, facturación, soporte, prevención de fraude o información que debamos conservar por ley pueden permanecer por tiempo limitado.',
+          'Al completar el cierre se borran los comprobantes que subiste, las copias de evidencias, los recibos internos de PayPal y los permisos de los asistentes. Los comprobantes oficiales de PayPal se gestionan en ese servicio.',
+          'Los respaldos, registros técnicos, eventos de seguridad y consultas de soporte pueden permanecer durante el periodo de conservación correspondiente.',
           'Cuando una eliminación no pueda completarse automáticamente por un requisito de seguridad o proveedor externo, te indicaremos el paso necesario o el canal de soporte.'
         ]
       },

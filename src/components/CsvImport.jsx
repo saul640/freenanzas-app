@@ -35,7 +35,9 @@ const getCallable = (name) => {
   return httpsCallable(functions, name);
 };
 
-const formatDop = (minor) => new Intl.NumberFormat('es-DO', { style: 'currency', currency: 'DOP' }).format((minor || 0) / 100);
+const formatAmount = (minor, currency) => ['USD','DOP'].includes(currency)
+  ? new Intl.NumberFormat('es-DO', { style: 'currency', currency, currencyDisplay: 'code' }).format((minor || 0) / 100)
+  : 'Moneda por confirmar';
 
 function CaptureSourcePanel() {
   const navigate = useNavigate();
@@ -409,7 +411,7 @@ export default function CsvImport() {
                       </label>
                     ))}
                   </div>
-                  <p className="text-xs text-slate-600 dark:text-slate-300">La primera fila se interpreta como encabezados. Puedes mapear una columna de importe o columnas de débito/crédito. Sin columna de tipo, los importes negativos se leen como gastos y los positivos como ingresos; verifica esa interpretación. La moneda DOP se conserva; otras monedas quedan como error hasta que exista conversión explícita. Las transferencias no se convierten en ingresos o gastos.</p>
+                  <p className="text-xs text-slate-600 dark:text-slate-300">Si falta la moneda se propone DOP. Verifica cada fila antes de confirmar. La primera fila se interpreta como encabezados. Puedes mapear una columna de importe o columnas de débito/crédito. Sin columna de tipo, los importes negativos se leen como gastos y los positivos como ingresos; verifica esa interpretación. Se conservan DOP y USD por separado. Los prefijos RD$ y US$ indican la moneda y deben coincidir con la columna Moneda. Las transferencias no se convierten en ingresos o gastos.</p>
                 </section>
 
                 <section className="space-y-4 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-700 dark:bg-slate-800 sm:p-5" aria-labelledby="csv-review-title">
@@ -430,7 +432,7 @@ export default function CsvImport() {
                                 <label className="text-xs font-semibold">Fecha
                                   <input value={row.rawDate} onChange={(event) => handleCorrectRow(row.rowKey, { rawDate: event.target.value })} className={`${fieldStyle} mt-1`} aria-label={`Fecha fila ${row.sourceRow}`} />
                                 </label>
-                                <label className="text-xs font-semibold">Importe (DOP)
+                                <label className="text-xs font-semibold">Importe ({row.currency})
                                   <input inputMode="decimal" value={row.rawAmount} onChange={(event) => handleCorrectRow(row.rowKey, { rawAmount: event.target.value })} className={`${fieldStyle} mt-1`} aria-label={`Importe fila ${row.sourceRow}`} />
                                 </label>
                                 <label className="text-xs font-semibold">Tipo
@@ -450,11 +452,11 @@ export default function CsvImport() {
                                   <input value={row.merchant} onChange={(event) => handleCorrectRow(row.rowKey, { merchant: event.target.value })} maxLength={120} className={`${fieldStyle} mt-1`} aria-label={`Comercio fila ${row.sourceRow}`} />
                                 </label>
                               </div>
-                              <p className="mt-2 text-xs font-medium text-slate-600 dark:text-slate-300">{row.date ? `${row.date} · ` : ''}{row.amountMinor ? formatDop(row.amountMinor) : 'Importe por corregir'} · {row.type === 'income' ? 'Ingreso' : row.type === 'expense' ? 'Gasto' : 'Tipo pendiente'}</p>
+                              <p className="mt-2 text-xs font-medium text-slate-600 dark:text-slate-300">{row.date ? `${row.date} · ` : ''}{row.amountMinor ? formatAmount(row.amountMinor, row.currency) : 'Importe por corregir'} · {row.type === 'income' ? 'Ingreso' : row.type === 'expense' ? 'Gasto' : 'Tipo pendiente'}</p>
                               {row.errors.map((message) => <p key={message} className="mt-1 text-sm font-semibold text-red-800 dark:text-red-200">Fila {row.sourceRow}: {message}</p>)}
                               {analysisStillCurrent && candidates.length > 0 && <div className="mt-2 rounded-lg border border-amber-300 p-3 text-sm" role="group" aria-label={`Posibles duplicados de la fila ${row.sourceRow}`}>
                                 <p className="font-bold">Posible coincidencia — revisa antes de continuar:</p>
-                                {candidates.map((candidate) => <p key={candidate.id} className="mt-1">{candidate.date} · {formatDop(candidate.amountMinor)} · {candidate.label}{candidate.exactExternalId ? ' · mismo identificador externo' : ' · coincidencia aproximada'}</p>)}
+                                {candidates.map((candidate) => <p key={candidate.id} className="mt-1">{candidate.date} · {formatAmount(candidate.amountMinor, candidate.currency)} · {candidate.label}{candidate.exactExternalId ? ' · mismo identificador externo' : ' · coincidencia aproximada'}</p>)}
                                 <label className="mt-2 flex items-start gap-2 font-medium"><input type="checkbox" checked={Boolean(reviewedDuplicates[row.rowKey])} onChange={(event) => setReviewedDuplicates((prev) => ({ ...prev, [row.rowKey]: event.target.checked ? candidates : undefined }))} className="mt-1 h-4 w-4" />Revisé la coincidencia; deseo incluir esta fila de todos modos.</label>
                               </div>}
                             </div>
@@ -465,7 +467,11 @@ export default function CsvImport() {
                   </div>
                   {analysisStillCurrent && analysis.matches?.some((item) => item.candidates.length) && <p className="text-sm font-semibold text-amber-900 dark:text-amber-200">Confirma solo las filas cuya coincidencia hayas revisado. Puedes excluir una fila para no incorporarla.</p>}
                   <div className="rounded-xl bg-slate-50 p-3 text-sm dark:bg-slate-900">
-                    <p><strong>Resumen:</strong> {eligibleRows.filter((row) => row.type === 'expense').reduce((sum, row) => sum + (row.amountMinor || 0), 0) ? `Gastos ${formatDop(eligibleRows.filter((row) => row.type === 'expense').reduce((sum, row) => sum + (row.amountMinor || 0), 0))}` : 'Sin gastos'} · {eligibleRows.filter((row) => row.type === 'income').reduce((sum, row) => sum + (row.amountMinor || 0), 0) ? `Ingresos ${formatDop(eligibleRows.filter((row) => row.type === 'income').reduce((sum, row) => sum + (row.amountMinor || 0), 0))}` : 'Sin ingresos'}</p>
+                    {['DOP', 'USD'].map(currency => {
+                      const rows = eligibleRows.filter(row => row.currency === currency);
+                      const sum = type => rows.filter(row => row.type === type).reduce((a, row) => a + row.amountMinor, 0);
+                      return rows.length ? <p key={currency}><strong>Resumen {currency}</strong> · Gastos {formatAmount(sum('expense'), currency)} · Ingresos {formatAmount(sum('income'), currency)}</p> : null;
+                    })}
                     <p className="mt-1 text-xs text-slate-600 dark:text-slate-300">Se incorporarán exactamente {eligibleRows.length} filas válidas marcadas. Filas excluidas: {rows.length - eligibleRows.length}.</p>
                   </div>
                   <button type="button" onClick={handleConfirm} disabled={!analysisStillCurrent || !analysis?.complete || unreviewedMatches || !canAnalyze || eligibleRows.length === 0} className="min-h-12 w-full rounded-xl bg-emerald-700 px-4 font-bold text-white disabled:opacity-50">{saving ? 'Guardando lote…' : `Confirmar ${eligibleRows.length} movimientos`}</button>

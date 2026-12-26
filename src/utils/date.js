@@ -3,6 +3,8 @@ export const getMonthKey = (date = new Date()) => {
   return `${date.getFullYear()}-${month}`
 }
 
+export const localDateKey = (date = new Date()) => getMonthKey(date) + '-' + String(date.getDate()).padStart(2, '0')
+
 export const formatTransactionDate = (date) => {
   if (!date) return ''
   const now = new Date()

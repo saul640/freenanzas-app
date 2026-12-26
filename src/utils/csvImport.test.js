@@ -43,7 +43,7 @@ describe('importación de CSV', () => {
     const result = mapCsvRows(matrix, { mapping, dateFormat: 'iso', numberFormat: 'dot' });
     expect(result.rows[0]).toMatchObject({ type: 'expense', amountMinor: 12500, include: true });
     expect(result.rows[1].errors.join(' ')).toMatch(/transferencias/i);
-    expect(result.rows[2].errors.join(' ')).toMatch(/USD/);
+    expect(result.rows[2]).toMatchObject({ currency: 'USD', amountMinor: 2500, errors: [] });
   });
 
   it('mapea columnas separadas de débito/crédito y marca filas con ambos lados usados', () => {
@@ -69,4 +69,13 @@ describe('importación de CSV', () => {
     expect(escapeCsvCell('=IMPORTDATA("https://malicioso")')).toBe('"\'=IMPORTDATA(""https://malicioso"")"');
     expect(escapeCsvCell('texto,con coma')).toBe('"texto,con coma"');
   });
+});
+
+it('detecta moneda por prefijo y rechaza declaraciones contradictorias incluso al corregir', () => {
+  const matrix = [['Fecha','Importe','Moneda'],['2026-02-01','US$ 40.99',''],['2026-02-02','RD$ 20','USD']];
+  const {rows} = mapCsvRows(matrix,{mapping:suggestCsvColumnMapping(matrix[0])});
+  expect(rows[0]).toMatchObject({currency:'USD',amountMinor:4099,errors:[]});
+  expect(rows[1].errors.join(' ')).toMatch(/difiere/);
+  expect(correctCsvRow(rows[1],{rawCurrency:'DOP'}).errors).toEqual([]);
+  expect(correctCsvRow(rows[0],{rawCurrency:'DOP'}).errors.join(' ')).toMatch(/difiere/);
 });

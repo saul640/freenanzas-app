@@ -1,9 +1,13 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../hooks/useAuth';
-import { collection, addDoc, updateDoc, deleteDoc, doc, onSnapshot, serverTimestamp, writeBatch } from 'firebase/firestore';
+import { collection, addDoc, deleteDoc, doc, onSnapshot, serverTimestamp, runTransaction } from 'firebase/firestore';
 import { db } from '../firebase';
-import { buildPaymentTransaction } from '../lib/paymentTransactions';
+import { saveMovement, movementError } from '../lib/finance';
+import { parseDopToMinorUnits } from '../utils/money';
+import { cents, dueOn, period, shiftMonth } from '../../functions/calendar';
+import DebtSimulator from './DebtSimulator';
+import { debtRows } from '../utils/planning';
 import BottomNav from './BottomNav';
 import PaywallModal from './PaywallModal';
 
@@ -16,19 +20,19 @@ const GRADIENTS = [
 ];
 
 
-function daysUntil(targetDay) {
-    const now = new Date();
-    const thisMonth = new Date(now.getFullYear(), now.getMonth(), targetDay);
-    if (thisMonth > now) return Math.ceil((thisMonth - now) / 86400000);
-    const nextMonth = new Date(now.getFullYear(), now.getMonth() + 1, targetDay);
-    return Math.ceil((nextMonth - now) / 86400000);
+function upcoming(day) {
+    const today = new Date();
+    const month = period(today);
+    const due = new Date(dueOn(month, day) + 'T12:00:00');
+    return due.getDate() < today.getDate() ? new Date(dueOn(shiftMonth(month, 1), day) + 'T12:00:00') : due;
 }
-
-function formatDate(day) {
+function daysUntil(day) {
     const now = new Date();
-    let d = new Date(now.getFullYear(), now.getMonth(), day);
-    if (d < now) d = new Date(now.getFullYear(), now.getMonth() + 1, day);
-    return d.toLocaleDateString('es-DO', { day: 'numeric', month: 'short' });
+    now.setHours(12, 0, 0, 0);
+    return Math.round((upcoming(day) - now) / 86400000);
+}
+function formatDate(day) {
+    return upcoming(day).toLocaleDateString('es-DO', { day: 'numeric', month: 'short' });
 }
 
 const getCardLimitDOP = (card) => card.limitDOP ?? card.limitePesos ?? card.limit ?? 0;
@@ -38,79 +42,10 @@ const getCardLimitUSD = (card) => card.limitUSD ?? card.limiteDolares ?? 0;
 const getCardBalanceUSD = (card) => card.balanceUSD ?? card.balanceDolaresALaFecha ?? 0;
 const getCardMinPaymentUSD = (card) => card.minPaymentUSD ?? card.pagoMinimoUSD ?? 0;
 
-// Avalanche: pay highest interest rate first
-function calcAvalanche(cards, extraMonthly) {
-    if (!cards.length || cards.every(c => getCardBalanceDOP(c) <= 0)) return { months: 0, totalInterest: 0 };
-    const working = cards.filter(c => getCardBalanceDOP(c) > 0)
-        .map(c => ({
-            ...c,
-            remaining: getCardBalanceDOP(c) + (c.credimasTotalAdeudado || 0),
-            minPayment: getCardMinPaymentDOP(c),
-        }))
-        .sort((a, b) => (b.interestRate || 0) - (a.interestRate || 0));
-    let months = 0, totalInterest = 0;
-    while (working.some(c => c.remaining > 0) && months < 120) {
-        months++;
-        let extra = extraMonthly;
-        working.forEach(c => {
-            if (c.remaining <= 0) return;
-            const interest = c.remaining * ((c.interestRate || 0) / 100 / 12);
-            totalInterest += interest;
-            c.remaining += interest;
-        });
-        working.forEach(c => {
-            if (c.remaining <= 0) return;
-            const pay = Math.min(c.minPayment || 500, c.remaining);
-            c.remaining -= pay;
-        });
-        for (const c of working) {
-            if (c.remaining <= 0 || extra <= 0) continue;
-            const pay = Math.min(extra, c.remaining);
-            c.remaining -= pay;
-            extra -= pay;
-        }
-    }
-    return { months, totalInterest: Math.round(totalInterest) };
-}
-
-function calcSnowball(cards, extraMonthly) {
-    if (!cards.length || cards.every(c => getCardBalanceDOP(c) <= 0)) return { months: 0, totalInterest: 0 };
-    const working = cards.filter(c => getCardBalanceDOP(c) > 0)
-        .map(c => ({
-            ...c,
-            remaining: getCardBalanceDOP(c) + (c.credimasTotalAdeudado || 0),
-            minPayment: getCardMinPaymentDOP(c),
-        }))
-        .sort((a, b) => getCardBalanceDOP(a) - getCardBalanceDOP(b));
-    let months = 0, totalInterest = 0;
-    while (working.some(c => c.remaining > 0) && months < 120) {
-        months++;
-        let extra = extraMonthly;
-        working.forEach(c => {
-            if (c.remaining <= 0) return;
-            const interest = c.remaining * ((c.interestRate || 0) / 100 / 12);
-            totalInterest += interest;
-            c.remaining += interest;
-        });
-        working.forEach(c => {
-            if (c.remaining <= 0) return;
-            const pay = Math.min(c.minPayment || 500, c.remaining);
-            c.remaining -= pay;
-        });
-        for (const c of working) {
-            if (c.remaining <= 0 || extra <= 0) continue;
-            const pay = Math.min(extra, c.remaining);
-            c.remaining -= pay;
-            extra -= pay;
-        }
-    }
-    return { months, totalInterest: Math.round(totalInterest) };
-}
-
 const EMPTY_FORM = {
     name: '', limitePesos: '', limiteDolares: '', balanceALaFecha: '', balanceAlCorte: '',
     balanceDolaresALaFecha: '', balanceDolaresAlCorte: '',
-    pagoMinimo: '', pagoMinimoUSD: '', fechaLimitePago: '25', cutoffDay: '15', interestRate: '40',
+    pagoMinimo: '', pagoMinimoUSD: '', fechaLimitePago: '25', cutoffDay: '15', interestRate: '',
     credimasLimiteAprobado: '', credimasDisponible: '', credimasTotalAdeudado: '', credimasCuotaMensual: '',
     notificacionesPago: true,
 };
@@ -125,10 +60,11 @@ export default function CreditCards() {
     const [showForm, setShowForm] = useState(false);
     const [saving, setSaving] = useState(false);
     const [editId, setEditId] = useState(null);
-    const [extraPayment, setExtraPayment] = useState('2000');
+
     const [form, setForm] = useState(EMPTY_FORM);
     const [expandedCard, setExpandedCard] = useState(null);
     const [paymentCard, setPaymentCard] = useState(null);
+    const [notice, setNotice] = useState('');
     const [paymentAmount, setPaymentAmount] = useState('');
     const [paymentCurrency, setPaymentCurrency] = useState('DOP');
     const [processingPayment, setProcessingPayment] = useState(false);
@@ -151,11 +87,14 @@ export default function CreditCards() {
         return () => { unsubCards(); };
     }, [currentUser, appId]);
 
-    const formatMoney = useCallback(n => new Intl.NumberFormat('es-DO').format(n), []);
+    const formatMoney = useCallback(n => new Intl.NumberFormat('es-DO', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(n), []);
 
+    const initialCard = React.useRef(null);
     const openAdd = () => { setEditId(null); setForm(EMPTY_FORM); setShowForm(true); };
     const openEdit = (card) => {
+        setNotice('');
         setEditId(card.id);
+        initialCard.current = card;
         setForm({
             name: card.name || '', limitePesos: String(card.limitDOP ?? card.limitePesos ?? card.limit ?? ''),
             limiteDolares: String(card.limitUSD ?? card.limiteDolares ?? ''), balanceALaFecha: String(card.balanceDOP ?? card.balanceALaFecha ?? card.balance ?? ''),
@@ -165,7 +104,7 @@ export default function CreditCards() {
             pagoMinimo: String(card.minPaymentDOP ?? card.pagoMinimo ?? card.minPayment ?? ''),
             pagoMinimoUSD: String(card.minPaymentUSD ?? card.pagoMinimoUSD ?? ''),
             fechaLimitePago: String(card.fechaLimitePago || card.paymentDueDay || '25'),
-            cutoffDay: String(card.cutoffDay || '15'), interestRate: String(card.interestRate || '40'),
+            cutoffDay: String(card.cutoffDay || '15'), interestRate: String(card.interestRate ?? ''),
             credimasLimiteAprobado: String(card.credimasLimiteAprobado || ''),
             credimasDisponible: String(card.credimasDisponible || ''),
             credimasTotalAdeudado: String(card.credimasTotalAdeudado || ''),
@@ -202,7 +141,7 @@ export default function CreditCards() {
             pagoMinimoUSD: minPaymentUSD,
             fechaLimitePago: parseInt(form.fechaLimitePago) || 25,
             cutoffDay: parseInt(form.cutoffDay) || 15,
-            interestRate: parseFloat(form.interestRate) || 0,
+            interestRate: form.interestRate === '' ? null : Number(form.interestRate),
             // Legacy compat
             limit: limitDOP,
             balance: balanceDOP,
@@ -215,16 +154,31 @@ export default function CreditCards() {
             credimasCuotaMensual: parseFloat(form.credimasCuotaMensual) || 0,
             notificacionesPago: form.notificacionesPago,
         };
-        if (editId) {
-            await updateDoc(doc(db, 'users', currentUser.uid, 'creditCards', editId), data);
-        } else {
-            data.createdAt = serverTimestamp();
-            await addDoc(collection(db, 'users', currentUser.uid, 'creditCards'), data);
+        try {
+            if (Object.values(data).some(value => typeof value === 'number' && (!Number.isFinite(value) || value < 0 || Math.abs(value * 100 - Math.round(value * 100)) > 0.00001))) {
+                throw new Error('Revisa importes e intereses. Usa números positivos con hasta dos decimales.');
+            }
+            if (editId) {
+                const target = doc(db, 'users', currentUser.uid, 'creditCards', editId);
+                await runTransaction(db, async t => {
+                    const latest = (await t.get(target)).data();
+                    if (!latest || getCardBalanceDOP(latest) !== getCardBalanceDOP(initialCard.current)
+                        || getCardBalanceUSD(latest) !== getCardBalanceUSD(initialCard.current)) {
+                        throw new Error('El saldo cambió. Cierra y vuelve a abrir la tarjeta para editarla.');
+                    }
+                    t.update(target, data);
+                });
+            } else {
+                await addDoc(collection(db, 'users', currentUser.uid, 'creditCards'), { ...data, createdAt: serverTimestamp() });
+            }
+            setShowForm(false);
+            setForm(EMPTY_FORM);
+            setEditId(null);
+        } catch (error) {
+            setNotice(error.code ? 'No se pudo guardar la tarjeta. Inténtalo de nuevo.' : error.message);
+        } finally {
+            setSaving(false);
         }
-        setShowForm(false);
-        setForm(EMPTY_FORM);
-        setEditId(null);
-        setSaving(false);
     };
 
     const handleDelete = async (id) => {
@@ -233,6 +187,7 @@ export default function CreditCards() {
     };
 
     const openPayment = (card, currency = 'DOP') => {
+        setNotice('');
         setPaymentCard(card);
         setPaymentCurrency(currency);
         setPaymentAmount('');
@@ -240,61 +195,33 @@ export default function CreditCards() {
 
     const handlePayment = async () => {
         if (!currentUser || !appId || !paymentCard) return;
-        const amount = parseFloat(paymentAmount) || 0;
-        if (amount <= 0) return;
+        const amountMinor = parseDopToMinorUnits(paymentAmount);
+        if (!amountMinor || amountMinor > cents(paymentBalance)) {
+            setNotice('Escribe un importe positivo que no supere el saldo, con hasta dos decimales.');
+            return;
+        }
         setProcessingPayment(true);
+        setNotice('');
         try {
-            const cardRef = doc(db, 'users', currentUser.uid, 'creditCards', paymentCard.id);
-            const paymentRef = doc(collection(db, 'transactions'));
-            const batch = writeBatch(db);
-            if (paymentCurrency === 'USD') {
-                const nextBalanceUSD = Math.max(getCardBalanceUSD(paymentCard) - amount, 0);
-                batch.update(cardRef, {
-                    balanceUSD: nextBalanceUSD,
-                    balanceDolaresALaFecha: nextBalanceUSD,
-                });
-            } else {
-                const nextBalanceDOP = Math.max(getCardBalanceDOP(paymentCard) - amount, 0);
-                batch.update(cardRef, {
-                    balanceDOP: nextBalanceDOP,
-                    balanceALaFecha: nextBalanceDOP,
-                    balance: nextBalanceDOP,
-                });
-            }
-            batch.set(paymentRef, buildPaymentTransaction({
-                userId: currentUser.uid,
-                amount,
-                category: 'Tarjetas',
-                note: `Pago de tarjeta: ${paymentCard.name || 'Tarjeta'}`,
-                sourceType: 'credit_card',
-                sourceId: paymentCard.id,
-                currency: paymentCurrency,
-                extra: {
-                    cardId: paymentCard.id,
-                    paymentStatus: 'paid',
-                },
-            }));
-            await batch.commit();
+            await saveMovement({ action: 'card', cardId: paymentCard.id, currency: paymentCurrency,
+                amountMinor, expectedBalance: cents(paymentBalance) });
             setPaymentCard(null);
             setPaymentAmount('');
         } catch (error) {
-            console.error('Error al registrar el pago', error);
+            setNotice(movementError(error));
         } finally {
             setProcessingPayment(false);
         }
     };
 
-
-
-
-
-    const totalDebt = useMemo(() => cards.reduce((s, c) => s + getCardBalanceDOP(c) + (c.credimasTotalAdeudado || 0), 0), [cards]);
+    const balances = useMemo(() => cards.reduce((s, c) => s + cents(getCardBalanceDOP(c)), 0) / 100, [cards]);
+    const totalDebt = useMemo(() => balances + cards.reduce((s, c) => s + cents(c.credimasTotalAdeudado || 0), 0) / 100, [cards, balances]);
     const totalLimit = useMemo(() => cards.reduce((s, c) => s + getCardLimitDOP(c), 0), [cards]);
     const totalDebtUSD = useMemo(() => cards.reduce((s, c) => s + getCardBalanceUSD(c), 0), [cards]);
     const totalLimitUSD = useMemo(() => cards.reduce((s, c) => s + getCardLimitUSD(c), 0), [cards]);
     const totalCredimas = useMemo(() => cards.reduce((s, c) => s + (c.credimasCuotaMensual || 0), 0), [cards]);
-    const avalanche = useMemo(() => calcAvalanche(cards, parseFloat(extraPayment) || 2000), [cards, extraPayment]);
-    const snowball = useMemo(() => calcSnowball(cards, parseFloat(extraPayment) || 2000), [cards, extraPayment]);
+    const simulation = useMemo(() => debtRows(cards, [], 'DOP', period()), [cards]);
+    const simulationUSD = useMemo(() => debtRows(cards, [], 'USD', period()), [cards]);
     const paymentBalance = paymentCard
         ? (paymentCurrency === 'USD' ? getCardBalanceUSD(paymentCard) : getCardBalanceDOP(paymentCard))
         : 0;
@@ -341,7 +268,7 @@ export default function CreditCards() {
                         <div className="absolute -top-8 -right-8 w-28 h-28 bg-white/5 rounded-full blur-2xl" />
                         <p className="text-white/60 text-xs font-bold uppercase tracking-wider">Deuda Total (TC + Credimás)</p>
                         <p className="text-3xl font-extrabold text-white mt-1">RD$ {formatMoney(totalDebt)}</p>
-                        <p className="text-white/50 text-xs mt-1">Crédito disponible: RD$ {formatMoney(Math.max(totalLimit - totalDebt, 0))}</p>
+                        <p className="text-white/50 text-xs mt-1">Crédito disponible: RD$ {formatMoney(Math.max(totalLimit - balances, 0))}</p>
                         <div className="flex gap-3 mt-3 flex-wrap">
                             {cards.length > 0 && (
                                 <div className="bg-cyan-500/20 rounded-xl px-3 py-2">
@@ -360,7 +287,7 @@ export default function CreditCards() {
                                 <p className="text-white font-extrabold text-sm">{cards.length}</p>
                             </div>
                         </div>
-                        {totalDebt === 0 && <span className="inline-block mt-2 bg-green-500/20 text-green-300 text-xs font-bold px-3 py-1 rounded-full">🎉 Totalero — Sin deuda</span>}
+                        {totalDebt === 0 && totalDebtUSD === 0 && <span className="inline-block mt-2 bg-green-500/20 text-green-300 text-xs font-bold px-3 py-1 rounded-full">🎉 Totalero — Sin deuda</span>}
                     </div>
 
 
@@ -527,36 +454,8 @@ export default function CreditCards() {
                         </div>
                     )}
 
-                    {/* ══════════ DEBT PAYOFF ══════════ */}
-                    {totalDebt > 0 && (
-                        <div className="bg-white rounded-[28px] p-6 shadow-sm">
-                            <h3 className="text-[17px] font-bold text-gray-900 mb-1">Plan para Salir de Deuda</h3>
-                            <p className="text-xs text-gray-400 mb-4">Pago extra mensual adicional a los mínimos</p>
-                            <div className="flex items-center gap-3 mb-5">
-                                <span className="text-sm font-bold text-gray-600">RD$</span>
-                                <input type="number" value={extraPayment} onChange={e => setExtraPayment(e.target.value)} className="flex-1 bg-gray-50 rounded-xl px-4 py-2.5 text-sm font-bold outline-none" />
-                            </div>
-                            <div className="grid grid-cols-2 gap-3">
-                                <div className="bg-gradient-to-br from-blue-50 to-indigo-50 rounded-2xl p-4">
-                                    <p className="text-xs font-bold text-indigo-600 mb-2">⚡ Avalancha</p>
-                                    <p className="text-sm text-gray-500">Mayor tasa primero</p>
-                                    <p className="text-2xl font-extrabold text-gray-900 mt-2">{avalanche.months} <span className="text-sm font-semibold text-gray-400">meses</span></p>
-                                    <p className="text-[10px] text-gray-400 mt-1">Intereses: RD$ {formatMoney(avalanche.totalInterest)}</p>
-                                </div>
-                                <div className="bg-gradient-to-br from-green-50 to-emerald-50 rounded-2xl p-4">
-                                    <p className="text-xs font-bold text-emerald-600 mb-2">❄️ Bola de Nieve</p>
-                                    <p className="text-sm text-gray-500">Menor saldo primero</p>
-                                    <p className="text-2xl font-extrabold text-gray-900 mt-2">{snowball.months} <span className="text-sm font-semibold text-gray-400">meses</span></p>
-                                    <p className="text-[10px] text-gray-400 mt-1">Intereses: RD$ {formatMoney(snowball.totalInterest)}</p>
-                                </div>
-                            </div>
-                            <p className="text-[10px] text-gray-400 mt-3 text-center">
-                                {avalanche.totalInterest < snowball.totalInterest
-                                    ? '⚡ Avalancha ahorra más en intereses'
-                                    : '❄️ Bola de Nieve ofrece victorias rápidas'}
-                            </p>
-                        </div>
-                    )}
+                    <DebtSimulator debts={simulation} currency="DOP" />
+                    <DebtSimulator debts={simulationUSD} currency="USD" />
                 </div>
 
                 {/* ══════════ ADD/EDIT FORM MODAL ══════════ */}
@@ -697,7 +596,8 @@ export default function CreditCards() {
 
                             {/* Sticky Actions — always visible */}
                             <div className="shrink-0 px-6 pt-4 pb-6 space-y-3 border-t border-gray-100">
-                                <button onClick={handleSave} disabled={saving || !form.name.trim()} className="w-full bg-gradient-to-r from-slate-800 to-slate-950 text-white font-bold py-4 rounded-2xl disabled:opacity-50 active:scale-[0.98] transition-transform">
+                                {notice && <p role="alert" className="text-sm text-red-700">{notice}</p>}
+                            <button onClick={handleSave} disabled={saving || !form.name.trim()} className="w-full bg-gradient-to-r from-slate-800 to-slate-950 text-white font-bold py-4 rounded-2xl disabled:opacity-50 active:scale-[0.98] transition-transform">
                                     {saving ? 'Guardando...' : editId ? 'Actualizar Tarjeta' : '+ Agregar Tarjeta'}
                                 </button>
                                 {editId && (
@@ -756,6 +656,7 @@ export default function CreditCards() {
                                 <p className="text-[10px] text-gray-400">Balance actual: {paymentCurrencyLabel} {formatMoney(paymentBalance)}</p>
                             </div>
 
+                            {notice && <p role="alert" className="text-sm text-red-700">{notice}</p>}
                             <button
                                 onClick={handlePayment}
                                 disabled={processingPayment || !paymentAmount}

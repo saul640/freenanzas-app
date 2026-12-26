@@ -2,7 +2,7 @@ import { getTransactionAmountMinor } from '../utils/transactionTotals';
 import { projectPostedTransactions, isLedgerTransaction } from '../utils/accounting';
 import React, { useState, useEffect, useMemo } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { collection, addDoc, doc, getDoc, onSnapshot, query, where, serverTimestamp, updateDoc } from 'firebase/firestore';
+import { collection, addDoc, doc, getDoc, getDocsFromServer, onSnapshot, query, where, serverTimestamp } from 'firebase/firestore';
 import { db } from '../firebase';
 import { useAuth } from '../hooks/useAuth';
 import { useLoans } from '../hooks/useLoans';
@@ -10,16 +10,10 @@ import { scanReceiptWithAI, getBestCategory, consultPreventiveAI, consultPrevent
 import PaywallModal from './PaywallModal';
 import { getSmartCategoryIcon } from '../utils/smartCategoryIcon';
 
-// ─── Exponential Backoff Utility ───
-const retryWithBackoff = async (fn, maxRetries = 3) => {
-    for (let i = 0; i < maxRetries; i++) {
-        try { return await fn(); }
-        catch (err) {
-            if (i === maxRetries - 1) throw err;
-            await new Promise(r => setTimeout(r, 1000 * Math.pow(2, i)));
-        }
-    }
-};
+import { localDateKey } from '../utils/date';
+import { parseDopToMinorUnits } from '../utils/money';
+import { saveMovement, movementError } from '../lib/finance';
+import { occurrences, installment, shiftMonth } from '../../functions/calendar';
 
 const expenseCategories = [
     { name: 'Comida', icon: 'shopping_cart' },
@@ -60,8 +54,8 @@ const getCardBalanceDOP = (card) => card.balanceDOP ?? card.balanceALaFecha ?? c
 const toISODate = (value) => {
     if (!value) return null;
     if (typeof value === 'string') return value;
-    if (value?.toDate) return value.toDate().toISOString().split('T')[0];
-    if (value instanceof Date) return value.toISOString().split('T')[0];
+    if (value?.toDate) return localDateKey(value.toDate());
+    if (value instanceof Date) return localDateKey(value);
     return null;
 };
 const isNearAmount = (a, b, tolerance = 1) => Math.abs((a || 0) - (b || 0)) <= tolerance;
@@ -84,9 +78,10 @@ export default function AddTransaction() {
     const isEditMode = editingRecord !== null;
 
     const [type, setType] = useState('expense');
+    const [currency, setCurrency] = useState('DOP');
     const [amount, setAmount] = useState('');
     const [category, setCategory] = useState('Comida');
-    const [date, setDate] = useState(new Date().toISOString().split('T')[0]);
+    const [date, setDate] = useState(localDateKey());
     const [note, setNote] = useState('');
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState('');
@@ -135,18 +130,19 @@ export default function AddTransaction() {
                 const docRef = doc(db, 'transactions', txId);
                 const docSnap = await getDoc(docRef);
                 if (docSnap.exists() && docSnap.data().userId === currentUser.uid) {
-                    const data = { id: docSnap.id, ...docSnap.data() };
-                    if (isLedgerTransaction(data) || data.currency !== 'DOP') {
-                        setError('Este formulario solo edita movimientos históricos con moneda DOP confirmada. Los movimientos contables se corrigen desde Freenanzas conectado.');
+                    const data = { ...docSnap.data(), id: docSnap.id };
+                    if (isLedgerTransaction(data) || data.automaticPayment || data.importBatchId || !['DOP','USD'].includes(data.currency)) {
+                        setError('Este registro requiere conciliación o edición desde el módulo donde se creó.');
                         setEditingRecord(null);
                         return;
                     }
                     setEditingRecord(data);
+                    setCurrency(data.currency);
                     // Pre-populate form fields
                     setType(data.type || 'expense');
                     setAmount(data.amount?.toString() || '');
                     setCategory(data.category || 'Comida');
-                    setDate(data.date || new Date().toISOString().split('T')[0]);
+                    setDate(data.date || localDateKey());
                     setNote(data.note || '');
                     setMerchant(data.merchant || '');
                     setRnc(data.rnc || '');
@@ -180,11 +176,15 @@ export default function AddTransaction() {
             .filter((cat) => cat.type === type)
             .filter((cat) => !normalizedBaseNames.includes(normalizeCategoryName(cat.name)));
         const categories = [...baseCategories, ...typeCustomCategories];
+        const oldName = editingRecord?.type === type && editingRecord.category;
+        if (oldName && !categories.some(cat => cat.name === oldName)) {
+            categories.unshift({ name: oldName, icon: 'label' });
+        }
         if (!categories.some((cat) => cat.name === 'Sin clasificar')) {
             categories.push({ name: 'Sin clasificar', icon: 'help' });
         }
         return categories;
-    }, [baseCategories, customCategories, type]);
+    }, [baseCategories, customCategories, type, editingRecord]);
     const visibleCategories = showAllCats ? mergedCategories : mergedCategories.slice(0, 6);
 
     // ─── AI-powered receipt scanning ───
@@ -209,6 +209,10 @@ export default function AddTransaction() {
                 if (bestCategory && mergedCategories.some((cat) => cat.name === bestCategory)) {
                     setCategory(bestCategory);
                 }
+                const scanned=String(scanResult.currency || '').toUpperCase();
+                if (['USD','US$'].includes(scanned)) setCurrency('USD');
+                else if (['DOP','RD$'].includes(scanned)) setCurrency('DOP');
+                else setError('Confirma la moneda indicada en el comprobante antes de guardar.');
                 if (scanResult.date) {
                     const dateRegex = /^\d{4}-\d{2}-\d{2}$/;
                     if (dateRegex.test(scanResult.date) && !isNaN(new Date(scanResult.date).getTime())) {
@@ -297,7 +301,9 @@ export default function AddTransaction() {
 
     useEffect(() => {
         if (!currentUser || !db) return;
-        return onSnapshot(query(collection(db, 'transactions'), where('userId', '==', currentUser.uid)), snap => {
+        const month = localDateKey().slice(0, 7);
+        return onSnapshot(query(collection(db, 'transactions'), where('userId', '==', currentUser.uid),
+            where('date', '>=', month + '-01'), where('date', '<', shiftMonth(month, 1) + '-01')), snap => {
             setTransactions(snap.docs.map(d => ({ id: d.id, ...d.data() })));
         });
     }, [currentUser]);
@@ -327,7 +333,7 @@ export default function AddTransaction() {
     const { budgetSpent, monthlyIncome, categorySpending } = useMemo(() => {
         const now = new Date();
         let spent = 0, income = 0;
-        const catMap = {};
+        const catMap = Object.create(null);
         projectPostedTransactions(transactions).forEach(tx => {
             const d = tx.date ? new Date(`${tx.date}T12:00:00`) : tx.timestamp?.toDate ? tx.timestamp.toDate() : null;
             if (!d || d.getMonth() !== now.getMonth() || d.getFullYear() !== now.getFullYear()) return;
@@ -357,12 +363,11 @@ export default function AddTransaction() {
 
         // Recurring expenses
         recurringItems.forEach(r => {
-            const paidSet = new Set(r.paidMonths || []);
-            const startDateObj = new Date((r.startDate || now.toISOString().split('T')[0]) + 'T12:00:00');
-            const dueDay = startDateObj.getDate();
-            if (!paidSet.has(curMK)) {
-                if (todayDay > dueDay) vencidas += (r.amount || 0);
-                else if (dueDay - todayDay <= 15) proximas += (r.amount || 0);
+            if (r.type === 'credit_card' || (r.currency && r.currency !== 'DOP')) return;
+            for (const due of occurrences(r, curMK)) {
+                const days = Number(due.date.slice(-2)) - todayDay;
+                if (days < 0) vencidas += due.pendingAmount;
+                else if (days <= 15) proximas += due.pendingAmount;
             }
         });
 
@@ -370,14 +375,14 @@ export default function AddTransaction() {
         (loans || []).forEach(l => {
             if (l.pagadoEsteMes) return;
             const dueDay = l.diaDePago || 15;
-            if (todayDay > dueDay) vencidas += (l.cuotaMensual || 0);
-            else if (dueDay - todayDay <= 15) proximas += (l.cuotaMensual || 0);
+            if (todayDay > dueDay) vencidas += installment(l);
+            else if (dueDay - todayDay <= 15) proximas += installment(l);
         });
 
         // Credit card payments due
         creditCards.forEach(c => {
             const dueDay = c.fechaLimitePago || c.paymentDueDay || 25;
-            const bal = c.balanceAlCorte || 0;
+            const bal = Math.min(c.balanceAlCorte || 0, getCardBalanceDOP(c));
             if (bal > 0) {
                 if (todayDay > dueDay) vencidas += bal;
                 else if (dueDay - todayDay <= 15) proximas += bal;
@@ -428,13 +433,8 @@ export default function AddTransaction() {
 
     // ─── Handlers ───
     const handleAmountChange = (e) => {
-        let val = e.target.value;
-        val = val.replace(/[^0-9.]/g, '');
-        const parts = val.split('.');
-        if (parts.length > 2) {
-            val = parts[0] + '.' + parts.slice(1).join('');
-        }
-        setAmount(val);
+        const val = e.target.value.replace(',', '.');
+        if (/^\d*\.?\d{0,2}$/.test(val)) setAmount(val);
         if (error) setError('');
     };
 
@@ -486,98 +486,19 @@ export default function AddTransaction() {
         }
     };
 
-    // ─── Update handler (edit mode) with exponential backoff ───
-    const handleUpdate = async () => {
-        if (!editingRecord?.id || !db || !currentUser || isLedgerTransaction(editingRecord)) return;
-        const parsedAmount = parseFloat(amount);
-
-        const updatedData = {
-            type,
-            amount: parsedAmount,
-            amountMinor: Math.round(parsedAmount * 100),
-            currency: 'DOP',
-            classificationStatus: category === 'Sin clasificar' ? 'unclassified' : 'classified',
-            category,
-            date,
-            note: note.trim(),
-            merchant: merchant.trim(),
-            rnc: rnc.trim(),
-            ticketNumber: ticketNumber.trim(),
-            operator: operator.trim(),
-            location: location.trim(),
-            details: details.trim(),
-            updatedAt: serverTimestamp(),
-        };
-
-        if (type === 'expense' && isCreditCardPayment && selectedCardId) {
-            updatedData.tarjetaCreditoId = selectedCardId;
-            updatedData.metodoPago = 'tarjeta';
-        } else {
-            updatedData.tarjetaCreditoId = '';
-            updatedData.metodoPago = '';
-        }
-
-        const txRef = doc(db, 'transactions', editingRecord.id);
-        await retryWithBackoff(() => updateDoc(txRef, updatedData));
-    };
-
-    const executeSave = async (parsedAmount) => {
+    const executeSave = async amountMinor => {
+        if (loading || !currentUser) return;
+        setLoading(true);
+        setError('');
         try {
-            setLoading(true);
-            setError('');
-
-            if (db && currentUser) {
-                if (isEditMode) {
-                    // ─── Edit Mode: update existing doc ───
-                    await handleUpdate();
-                } else {
-                    // ─── Create Mode: add new doc ───
-                    const txData = {
-                        userId: currentUser.uid,
-                        type,
-                        amount: parsedAmount,
-                        amountMinor: Math.round(parsedAmount * 100),
-                        currency: 'DOP',
-                        category,
-                        date,
-                        note: note.trim(),
-                        merchant: merchant.trim(),
-                        rnc: rnc.trim(),
-                        ticketNumber: ticketNumber.trim(),
-                        operator: operator.trim(),
-                        location: location.trim(),
-                        details: details.trim(),
-                        timestamp: serverTimestamp()
-                    };
-
-                    if (type === 'expense' && isCreditCardPayment && selectedCardId) {
-                        txData.tarjetaCreditoId = selectedCardId;
-                        txData.metodoPago = 'tarjeta';
-                    }
-
-                    await addDoc(collection(db, 'transactions'), txData);
-
-                    // Update Credit Card Balance
-                    if (type === 'expense' && isCreditCardPayment && selectedCardId) {
-                        const card = creditCards.find(c => c.id === selectedCardId);
-                        if (card) {
-                            const currentBalance = Number(card.balanceDOP || card.balanceALaFecha || card.balance || 0);
-                            const newBalance = currentBalance + parsedAmount;
-                            const cardRef = doc(db, 'users', currentUser.uid, 'creditCards', selectedCardId);
-                            await updateDoc(cardRef, {
-                                ...(card.balanceDOP !== undefined && { balanceDOP: newBalance }),
-                                ...(card.balanceALaFecha !== undefined && { balanceALaFecha: newBalance }),
-                                ...(card.balance !== undefined && { balance: newBalance })
-                            }).catch(console.error);
-                        }
-                    }
-                }
-            }
-
+            await saveMovement({
+                action: 'save', type, amountMinor, currency, category, date, note, merchant, rnc, ticketNumber, operator, location, details,
+                ...(editingRecord ? { transactionId: editingRecord.id, revision: editingRecord.appRevision || 0 } : {}),
+                ...(type === 'expense' && isCreditCardPayment ? { cardId: selectedCardId } : {}),
+            });
             navigate('/');
         } catch (err) {
-            console.error(isEditMode ? 'Error updating document: ' : 'Error adding document: ', err);
-            setError(isEditMode ? 'Error al actualizar la transacción.' : 'Error al guardar la transacción.');
+            setError(movementError(err));
         } finally {
             setLoading(false);
         }
@@ -585,7 +506,8 @@ export default function AddTransaction() {
 
     const handleSubmit = async (e, forceSave = false) => {
         if (e) e.preventDefault();
-        const parsedAmount = parseFloat(amount);
+        const minor = parseDopToMinorUnits(amount);
+        const parsedAmount = minor / 100;
         if (!amount || isNaN(parsedAmount) || parsedAmount <= 0) {
             setError('Por favor ingresa un monto mayor a 0.');
             return;
@@ -604,8 +526,11 @@ export default function AddTransaction() {
         if (isFromScan && !forceSave && !isEditMode) {
             setLoading(true);
             try {
-                const matches = transactions.filter(tx => {
-                    if (tx.type !== 'expense') return false;
+                const day = offset => new Date(Date.parse(date) + offset * 86400000).toISOString().slice(0, 10);
+                const nearby = await getDocsFromServer(query(collection(db, 'transactions'), where('userId', '==', currentUser.uid),
+                    where('date', '>=', day(-1)), where('date', '<=', day(1))));
+                const matches = nearby.docs.map(doc => ({ ...doc.data(), id: doc.id })).filter(tx => {
+                    if (tx.type !== 'expense' || tx.currency !== currency) return false;
                     const txDate = toISODate(tx.date) || toISODate(tx.timestamp);
                     return isNearAmount(tx.amount, parsedAmount, 1) && isNearDate(txDate, date, 1);
                 });
@@ -615,16 +540,18 @@ export default function AddTransaction() {
                     setLoading(false);
                     return;
                 }
-            } catch (err) {
-                console.error('Error validando duplicados locales:', err);
+            } catch {
+                setLoading(false);
+                setError('No se pudo comprobar si ya existe el recibo. Revisa la conexión y vuelve a intentarlo.');
+                return;
             }
             setLoading(false);
         }
 
-        await executeSave(parsedAmount);
+        await executeSave(minor);
     };
 
-    const isToday = date === new Date().toISOString().split('T')[0];
+    const isToday = date === localDateKey();
     const formattedAmount = amount
         ? Number(amount).toLocaleString('es-DO', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
         : amount;
@@ -694,7 +621,7 @@ export default function AddTransaction() {
 
                         <div className="flex flex-col items-center justify-center">
                             <div className="flex items-baseline justify-center">
-                                <span className="text-4xl font-bold text-gray-800 mr-1">RD$</span>
+                                <span className="text-4xl font-bold text-gray-800 mr-1">{currency === 'USD' ? 'US$' : 'RD$'}</span>
                                 <input
                                     type="text"
                                     inputMode="decimal"
@@ -706,6 +633,10 @@ export default function AddTransaction() {
                                     required
                                 />
                             </div>
+                            <select value={currency} aria-label="Moneda del movimiento" onChange={e => setCurrency(e.target.value)}
+                                className="mt-1 rounded-xl border-slate-200 text-sm font-semibold">
+                                <option value="DOP">DOP · Pesos</option><option value="USD">USD · Dólares</option>
+                            </select>
                             {scanProgress && (
                                 <p className="text-xs text-primary font-medium mt-2 animate-pulse bg-primary/10 px-3 py-1 rounded-full flex items-center gap-1">
                                     <span className="material-symbols-rounded text-sm">auto_awesome</span>
@@ -1114,7 +1045,7 @@ export default function AddTransaction() {
                         </div>
 
                         <p className="text-sm text-gray-600 mb-6">
-                            ⚠️ Factura Duplicada Detectada: Ya existe un gasto de <span className="font-bold text-gray-900">RD$ {formattedAmount}</span> el día <span className="font-bold text-gray-900">{date}</span>. ¿Deseas guardarlo de todas formas?
+                            ⚠️ Factura Duplicada Detectada: Ya existe un gasto de <span className="font-bold text-gray-900">{currency} {formattedAmount}</span> el día <span className="font-bold text-gray-900">{date}</span>. ¿Deseas guardarlo de todas formas?
                         </p>
 
                         <div className="flex flex-col gap-3">

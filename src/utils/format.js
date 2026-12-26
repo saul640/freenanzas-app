@@ -2,7 +2,7 @@ import { getSmartCategoryIcon, getSmartCategoryColor } from './smartCategoryIcon
 
 export const formatMoney = (amount) => {
   if (amount == null || isNaN(amount)) return '0';
-  return new Intl.NumberFormat('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 0 }).format(amount);
+  return new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(amount);
 };
 
 export const formatDate = (timestamp) => {

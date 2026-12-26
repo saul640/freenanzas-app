@@ -8,6 +8,7 @@ import { useAuth } from '../hooks/useAuth';
 import { SUPPORT_EMAIL, SUPPORT_MAILTO } from '../data/legalPolicies';
 
 const USER_SUBCOLLECTIONS = [
+    'accounts',
     'creditCards',
     'recurring',
     'categories',
@@ -42,7 +43,7 @@ const downloadJson = (payload, filename) => {
 
 export default function SecurityPrivacy() {
     const navigate = useNavigate();
-    const { currentUser, userData } = useAuth();
+    const { currentUser, userData, logout } = useAuth();
     const [isDownloading, setIsDownloading] = useState(false);
     const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
     const [isDeleting, setIsDeleting] = useState(false);
@@ -104,12 +105,15 @@ export default function SecurityPrivacy() {
         try {
             const deleteAccount = httpsCallable(functions, 'deleteMyAccountData');
             await deleteAccount();
+            await logout();
             toast.success('Tu cuenta y datos han sido eliminados.', { id: toastId });
             navigate('/onboarding');
         } catch (error) {
             console.error('Account deletion error:', error);
             if (error.code === 'functions/unauthenticated') {
                 toast.error('Por seguridad, inicia sesión de nuevo antes de eliminar tu cuenta.', { id: toastId });
+            } else if (error.code === 'functions/failed-precondition') {
+                toast.error(error.message, { id: toastId, duration: 9000 });
             } else {
                 toast.error('Error al eliminar la cuenta. Intenta de nuevo o contacta soporte.', { id: toastId });
             }
@@ -222,7 +226,7 @@ export default function SecurityPrivacy() {
                         </div>
                         <h2 className="text-lg font-bold text-center text-gray-900 dark:text-zinc-100 mb-2">¿Eliminar tus datos?</h2>
                         <p className="text-sm leading-6 text-center text-gray-500 dark:text-slate-400 mb-4">
-                            Esta acción eliminará tu cuenta y datos financieros. Antes de continuar, descarga una copia si necesitas conservarla.
+                            Esta acción eliminará tu cuenta y datos financieros. Primero verificaremos la cancelación de tu suscripción PayPal vinculada. Descarga una copia si necesitas conservarla.
                         </p>
                         <Link to="/data-deletion" className="block text-center text-xs font-semibold text-red-600 dark:text-red-300 underline mb-4">
                             Ver política de eliminación de datos

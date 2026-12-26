@@ -10,54 +10,37 @@ export default function AuthAction() {
     const [status, setStatus] = useState('loading'); // 'loading' | 'success' | 'error'
     const [message, setMessage] = useState('');
 
+    const request = React.useRef(null);
     useEffect(() => {
         const mode = searchParams.get('mode');
-        const actionCode = searchParams.get('oobCode');
-
-        if (!mode || !actionCode) {
-            setStatus('error');
-            setMessage('Enlace no válido. Faltan parámetros.');
-            return;
-        }
-
-        if (mode === 'verifyEmail') {
-            handleVerifyEmail(actionCode);
-        } else if (mode === 'resetPassword') {
-            setStatus('error');
-            setMessage('El restablecimiento de contraseña no está soportado en esta página aún.');
-        } else {
-            setStatus('error');
-            setMessage('Acción no reconocida.');
-        }
-    }, [searchParams]);
-
-    const handleVerifyEmail = async (actionCode) => {
-        try {
-            await applyActionCode(auth, actionCode);
+        const code = searchParams.get('oobCode');
+        let active = true;
+        async function verify() {
+            if (!mode || !code) throw new Error('El enlace está incompleto.');
+            if (mode !== 'verifyEmail') throw new Error(mode === 'resetPassword'
+                ? 'Solicita un enlace de restablecimiento en la pantalla de acceso.'
+                : 'Acción no reconocida.');
+            if (request.current?.code !== code) request.current = { code, promise: applyActionCode(auth, code) };
+            await request.current.promise;
+            if (!active) return;
             setStatus('success');
             setMessage('¡Tu cuenta ha sido verificada correctamente!');
             toast.success('¡Cuenta verificada!');
-        } catch (error) {
-            console.error('Error verifying email:', error);
-            setStatus('error');
-            switch (error.code) {
-                case 'auth/expired-action-code':
-                    setMessage('El enlace ha expirado. Por favor solicita uno nuevo en tu perfil.');
-                    break;
-                case 'auth/invalid-action-code':
-                    setMessage('El enlace es inválido o ya fue utilizado.');
-                    break;
-                case 'auth/user-disabled':
-                    setMessage('Esta cuenta de usuario ha sido deshabilitada.');
-                    break;
-                case 'auth/user-not-found':
-                    setMessage('No se encontró el usuario asociado a este enlace.');
-                    break;
-                default:
-                    setMessage('Hubo un error al verificar tu correo. Inténtalo de nuevo.');
-            }
         }
-    };
+        verify().catch(error => {
+            if (!active) return;
+            setStatus('error');
+            const errors = {
+                'auth/expired-action-code': 'El enlace ha expirado. Solicita uno nuevo en tu perfil.',
+                'auth/invalid-action-code': 'El enlace es inválido o ya fue utilizado.',
+                'auth/user-disabled': 'Esta cuenta ha sido deshabilitada.',
+                'auth/user-not-found': 'No se encontró la cuenta asociada al enlace.',
+            };
+            setMessage(errors[error.code] || (!code || mode !== 'verifyEmail'
+                ? error.message : 'No se pudo verificar tu correo. Inténtalo de nuevo.'));
+        });
+        return () => { active = false; };
+    }, [searchParams]);
 
     return (
         <div className="flex flex-col min-h-screen bg-[#f7f9f8] dark:bg-slate-900 items-center justify-center px-6 relative transition-colors duration-200">

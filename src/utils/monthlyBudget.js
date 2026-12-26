@@ -1,13 +1,12 @@
 import { getTransactionCalendarParts } from './date.js';
 import { projectPostedTransactions } from './accounting.js';
 
-const toAmount = (value) => {
-    const amount = Number(value);
-    return Number.isFinite(amount) ? amount : 0;
-};
+import { occurrences, cents } from '../../functions/calendar.js';
 
 export const getTransactionMonthKey = (transaction) => {
-    if (/^\d{4}-\d{2}$/.test(transaction?.monthKey || '')) {
+    const entered = getTransactionCalendarParts({ date: transaction?.date });
+    if (entered) return transaction.date.slice(0, 7);
+    if (/^\d{4}-(0[1-9]|1[0-2])$/.test(transaction?.monthKey || '')) {
         return transaction.monthKey;
     }
 
@@ -19,31 +18,17 @@ const getMonthlyEffectTransactions = (transactions, monthKey, type, currency) =>
 export const getMonthlyExpenseTransactions = (transactions, monthKey, currency = 'DOP') => getMonthlyEffectTransactions(transactions, monthKey, 'expense', currency);
 export const getMonthlyIncomeTransactions = (transactions, monthKey, currency = 'DOP') => getMonthlyEffectTransactions(transactions, monthKey, 'income', currency);
 
-export const getRecurringBudgetOverview = (recurring, monthKey) => {
-    const items = recurring
-        .filter((item) => item.active && !item.isDeleted)
-        .filter((item) => !item.startDate || item.startDate.slice(0, 7) <= monthKey)
-        .map((item) => ({
-            ...item,
-            amount: toAmount(item.amount),
-            isPaid: (item.paidMonths || []).includes(monthKey),
-        }))
-        .map((item) => {
-            const paidAmount = item.isPaid
-                ? item.amount
-                : Math.min(toAmount(item.pagos_abonados), item.amount);
-            return {
-                ...item,
-                paidAmount,
-                pendingAmount: Math.max(item.amount - paidAmount, 0),
-                status: item.isPaid ? 'paid' : paidAmount > 0 ? 'partial' : 'pending',
-            };
-        });
-
-    return {
-        items,
-        totalCommitted: items.reduce((sum, item) => sum + item.amount, 0),
-        totalPaid: items.reduce((sum, item) => sum + item.paidAmount, 0),
-        totalPending: items.reduce((sum, item) => sum + item.pendingAmount, 0),
-    };
+export const getRecurringBudgetOverview = (recurring, monthKey, currency = 'DOP') => {
+    const items = recurring.filter(r => r.active && (r.currency || 'DOP') === currency).flatMap(item => {
+        const dates = occurrences(item, monthKey);
+        if (!dates.length) return [];
+        const amount = dates.reduce((sum, d) => sum + cents(d.amount), 0) / 100;
+        const paidAmount = dates.reduce((sum, d) => sum + cents(d.paidAmount), 0) / 100;
+        const pendingAmount = (cents(amount) - cents(paidAmount)) / 100;
+        const isPaid = dates.every(d => d.paid);
+        return [{ ...item, dates, amount, paidAmount, pendingAmount, isPaid,
+            status: isPaid ? 'paid' : paidAmount > 0 ? 'partial' : 'pending' }];
+    });
+    const total = field => items.reduce((sum, item) => sum + cents(item[field]), 0) / 100;
+    return { items, totalCommitted: total('amount'), totalPaid: total('paidAmount'), totalPending: total('pendingAmount') };
 };

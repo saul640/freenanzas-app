@@ -15,6 +15,7 @@ const BottomNav = () => {
   };
 
   const helpByRoute = [
+    ['/plan', '/guia/#plan-financiero'],
     ['/transactions/import', '/guia/#importar-csv'],
     ['/transactions', '/guia/#movimientos-historial'],
     ['/expenses', '/guia/#movimientos-historial'],
@@ -40,12 +41,12 @@ const BottomNav = () => {
   return (
     <>
       {/* Floating Action Button (Centrado en el dock) */}
-      <div className="fixed bottom-20 left-1/2 -translate-x-1/2 z-20 pointer-events-auto">
+      <div className="fixed left-1/2 -translate-x-1/2 z-20 pointer-events-auto" style={{bottom: 'calc(env(safe-area-inset-bottom, 0px) + 26px)'}} data-dock="true">
         <button
-          onClick={() => navigate('/add')}
-          className="w-16 h-16 bg-primary text-black rounded-2xl flex items-center justify-center shadow-[0_8px_30px_rgb(0,0,0,0.12)] active:scale-90 transition-transform border-4 border-white"
+          aria-label="Registrar movimiento" onClick={() => navigate('/add')}
+          className="w-14 h-14 bg-primary text-black rounded-2xl flex items-center justify-center shadow-[0_8px_30px_rgb(0,0,0,0.12)] active:scale-90 transition-transform border-4 border-white"
         >
-          <span className="material-symbols-rounded text-3xl">qr_code_scanner</span>
+          <span className="material-symbols-rounded text-3xl">add</span>
         </button>
       </div>
 

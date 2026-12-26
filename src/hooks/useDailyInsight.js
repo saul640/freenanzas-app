@@ -3,7 +3,7 @@ import { doc, updateDoc } from 'firebase/firestore';
 import { db } from '../firebase';
 import { generateDailyInsight } from '../lib/gemini';
 
-export function useDailyInsight(userData, currentUser) {
+export function useDailyInsight(userData, currentUser, premium) {
     const [insight, setInsight] = useState(null);
     const [loading, setLoading] = useState(true);
 
@@ -33,7 +33,8 @@ export function useDailyInsight(userData, currentUser) {
 
                 // Generate new insight using history completely avoiding repeats
                 const history = dailyData.history || [];
-                const newInsight = await generateDailyInsight(history);
+                const newInsight = await generateDailyInsight(history, premium);
+                if (!isMounted) return;
 
                 // Update history, keeping only the last 30 to prevent document bloat
                 const updatedHistory = [...history, newInsight].slice(-30);
@@ -69,7 +70,7 @@ export function useDailyInsight(userData, currentUser) {
         return () => {
             isMounted = false;
         };
-    }, [userData, currentUser]);
+    }, [userData, currentUser, premium]);
 
     return { insight, loading };
 }

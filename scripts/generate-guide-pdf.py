@@ -20,7 +20,7 @@ html_path = root / "dist" / "guia" / "index.html"
 if not html_path.exists():
     raise SystemExit("Run npm run build before npm run guide:pdf")
 
-pdf_path = root / "manual_usuario_app.pdf"
+pdf_path = root / "public" / "manual_usuario_app.pdf"
 print_styles = CSS(string=".guide-toolbar { display: none !important; }")
 HTML(filename=str(html_path)).write_pdf(str(pdf_path), stylesheets=[print_styles])
 shutil.copy2(pdf_path, root / "dist" / "manual_usuario_app.pdf")

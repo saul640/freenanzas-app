@@ -20,7 +20,7 @@ const getToday = () => {
 const getTimeZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
 const getDraftKey = (uid) => `freenanzas:quick-transaction:${uid}`;
 const createEmptyDraft = () => ({
-  type: 'expense', amount: '', date: getToday(), category: 'Comida', note: '', merchant: '',
+  type: 'expense', currency: 'DOP', amount: '', date: getToday(), category: 'Comida', note: '', merchant: '',
   receiptPath: '', requestId: newRequestId(), requestStatus: 'editing',
 });
 const readDraft = (uid) => {
@@ -87,6 +87,7 @@ export default function QuickAddTransaction() {
           ...captured,
           ...(hasPriorData ? {
             amount: existing.amount,
+            currency: existing.currency,
             note: existing.note,
             merchant: existing.merchant,
             receiptPath: existing.receiptPath,
@@ -188,7 +189,7 @@ export default function QuickAddTransaction() {
       let receiptPath = startingDraft.receiptPath;
       if (receiptFile && !receiptPath) {
         if (!storage) throw Object.assign(new Error('Storage no disponible'), { code: 'storage/unknown' });
-        const safeName = receiptFile.name.replace(/[^a-zA-Z0-9._-]/g, '_').slice(-100) || 'comprobante';
+        const safeName = receiptFile.name.replace(/[^a-zA-Z0-9._-]/g, '_').replace(/\.{2,}/g, '_').slice(-100) || 'comprobante';
         receiptPath = `transaction-receipts/${uid}/${requestId}/${safeName}`;
         await uploadBytes(ref(storage, receiptPath), receiptFile, { contentType: receiptFile.type });
         setDraft((current) => ({ ...current, receiptPath }));
@@ -199,7 +200,7 @@ export default function QuickAddTransaction() {
         requestId,
         type: startingDraft.type,
         amountMinor,
-        currency: 'DOP',
+        currency: startingDraft.currency,
         category: startingDraft.category,
         date: startingDraft.date,
         timeZone: getTimeZone(),
@@ -213,7 +214,7 @@ export default function QuickAddTransaction() {
       window.localStorage.removeItem(getDraftKey(uid));
       setReceiptFile(null);
       setDraft(createEmptyDraft());
-      setSaved({ type: startingDraft.type, amount: formatDopFromMinorUnits(amountMinor), transactionId });
+      setSaved({ currency: startingDraft.currency, type: startingDraft.type, amount: formatDopFromMinorUnits(amountMinor), transactionId });
     } catch (saveError) {
       const uncertain = ['functions/unavailable', 'functions/deadline-exceeded', 'functions/internal', 'functions/unknown', 'storage/unknown'].includes(saveError?.code)
         || !saveError?.code;
@@ -277,13 +278,17 @@ export default function QuickAddTransaction() {
           <div>
             <label htmlFor="quick-amount" className="block text-sm font-semibold mb-2">Importe</label>
             <div className="flex items-center gap-3 rounded-2xl border border-slate-300 bg-white px-4 py-3 dark:border-slate-600 dark:bg-slate-800 focus-within:ring-2 focus-within:ring-primary">
-              <span className="text-lg font-bold" aria-label="Pesos dominicanos">RD$</span>
+              <span className="text-lg font-bold">{draft.currency === 'USD' ? 'US$' : 'RD$'}</span>
               <input ref={amountRef} id="quick-amount" name="amount" type="text" inputMode="decimal" autoComplete="off" placeholder="0.00" value={draft.amount}
                 onChange={(event) => updateDraft({ amount: event.target.value })} aria-invalid={Boolean(error && !amountMinor)} aria-describedby="quick-currency-help"
                 className="min-w-0 flex-1 border-0 bg-transparent text-2xl font-bold tabular-nums focus:ring-0" disabled={disabled || Boolean(saved)} />
-              <span className="text-xs text-slate-500">DOP</span>
+              <select aria-label="Moneda del movimiento" value={draft.currency} disabled={disabled || Boolean(saved)}
+                onChange={e => updateDraft({ currency: e.target.value })}
+                className="rounded-xl border-slate-200 text-sm font-bold dark:bg-slate-700">
+                <option>DOP</option><option>USD</option>
+              </select>
             </div>
-            <p id="quick-currency-help" className="mt-1 text-xs text-slate-600 dark:text-slate-300">Pesos dominicanos · hasta 2 decimales · usa punto o coma, sin separadores de miles.</p>
+            <p id="quick-currency-help" className="mt-1 text-xs text-slate-600 dark:text-slate-300">{draft.currency === 'USD' ? 'Dólares estadounidenses' : 'Pesos dominicanos'} · hasta 2 decimales · usa punto o coma, sin separadores de miles.</p>
           </div>
 
           <div>
@@ -339,7 +344,7 @@ export default function QuickAddTransaction() {
       <div className="fixed left-0 right-0 z-20 mx-auto max-w-xl px-5 pb-3 pt-3 bg-gradient-to-t from-[#f7f9f8] via-[#f7f9f8]/95 to-transparent dark:from-slate-900 dark:via-slate-900/95" style={{ bottom: `${Math.max(keyboardInset + 12, 18)}px` }}>
         {saved ? (
           <div className="rounded-2xl border border-emerald-300 bg-emerald-50 p-3 shadow-lg dark:bg-emerald-950/70" role="status" aria-live="polite">
-            <p className="mb-2 text-sm font-semibold text-emerald-950 dark:text-emerald-100">{saved.type === 'income' ? 'Ingreso' : 'Gasto'} de RD$ {saved.amount} guardado.</p>
+            <p className="mb-2 text-sm font-semibold text-emerald-950 dark:text-emerald-100">{saved.type === 'income' ? 'Ingreso' : 'Gasto'} de {saved.currency === 'USD' ? 'US$' : 'RD$'} {saved.amount} guardado.</p>
             <button type="button" onClick={handleRegisterAnother} className="min-h-11 w-full rounded-xl bg-emerald-700 px-4 font-bold text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-900">Registrar otro</button>
           </div>
         ) : (

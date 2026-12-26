@@ -12,8 +12,8 @@ import {
 } from '../utils/monthlyBudget';
 import BottomNav from './BottomNav';
 import PaywallModal from './PaywallModal';
-import jsPDF from 'jspdf';
-import 'jspdf-autotable';
+import { isLegacyUnposted } from '../utils/accounting';
+import { cardCommitments, shiftMonth, installment, cents } from '../../functions/calendar';
 import { sumTransactionAmounts, getTransactionAmountMinor } from '../utils/transactionTotals';
 
 const DEFAULT_CATEGORIES = ['Comida', 'Transporte', 'Servicios', 'Renta', 'Ocio', 'Salud', 'Educación', 'Otros'];
@@ -33,12 +33,19 @@ export default function MonthlyBudget() {
     const navigate = useNavigate();
     const { currentUser, isProUser: isPro } = useAuth();
     const [showPaywall, setShowPaywall] = useState(false);
-    const monthKey = CURRENT_MONTH_KEY();
-    const appId = import.meta.env.VITE_FIREBASE_APP_ID;
+    const [currency,setCurrency] = useState('DOP');
+    const [monthKey,setMonthKey]=useState(CURRENT_MONTH_KEY);
+    useEffect(()=>{
+        const timer=setInterval(()=>setMonthKey(CURRENT_MONTH_KEY()),60000);
+        return ()=>clearInterval(timer);
+    },[]);
+    const budgetId=currency==='USD' ? monthKey+'_USD' : monthKey;
 
     const [globalLimit, setGlobalLimit] = useState(0);
     const [categoryLimits, setCategoryLimits] = useState({});
-    const [transactions, setTransactions] = useState([]);
+    const [allTx, setAllTx] = useState([]);
+    const [verified, setVerified] = useState(false);
+    const transactions = useMemo(() => getMonthlyExpenseTransactions(allTx, monthKey, currency), [allTx, monthKey, currency]);
     const [editing, setEditing] = useState(false);
     const [saving, setSaving] = useState(false);
     const [tempGlobal, setTempGlobal] = useState('');
@@ -49,12 +56,14 @@ export default function MonthlyBudget() {
     const [budgetNotice, setBudgetNotice] = useState(null);
 
     // ─── Loans integration ───
-    const { loans, totalCuotasPendientes } = useLoans(currentUser?.uid);
+    const { loans:allLoans } = useLoans(currentUser?.uid,currency);
+    const loans=allLoans.filter(l=>(l.currency || 'DOP')===currency);
+    const totalCuotasPendientes=loans.filter(l=>!l.pagadoEsteMes).reduce((n,l)=>n+cents(installment(l)),0)/100;
 
     // ─── Load budget doc ───
     useEffect(() => {
         if (!currentUser || !db) return;
-        const budgetRef = doc(db, 'users', currentUser.uid, 'budgets', monthKey);
+        const budgetRef = doc(db, 'users', currentUser.uid, 'budgets', budgetId);
         const unsub = onSnapshot(budgetRef, snap => {
             if (snap.exists()) {
                 const data = snap.data();
@@ -66,45 +75,36 @@ export default function MonthlyBudget() {
             }
         });
         return unsub;
-    }, [currentUser, monthKey]);
+    }, [currentUser, budgetId]);
 
     // ─── Load transactions for current month ───
     useEffect(() => {
         if (!currentUser || !db) return;
-        const q = query(collection(db, 'transactions'), where('userId', '==', currentUser.uid));
-        const unsub = onSnapshot(q, snap => {
-            const txs = getMonthlyExpenseTransactions(
-                snap.docs.map(d => ({ id: d.id, ...d.data() })),
-                monthKey,
-            );
-            setTransactions(txs);
+        const q = query(collection(db, 'transactions'), where('userId', '==', currentUser.uid),
+            where('date', '>=', monthKey + '-01'), where('date', '<', shiftMonth(monthKey, 1) + '-01'));
+        return onSnapshot(q, { includeMetadataChanges: true }, snap => {
+            setAllTx(snap.docs.map(d => ({ ...d.data(), id: d.id })));
+            setVerified(!snap.metadata.fromCache && !snap.metadata.hasPendingWrites);
+        }, () => {
+            setVerified(false);
+            setBudgetNotice({ type: 'error', text: 'No pudimos verificar los movimientos de este mes. Revisa la conexión.' });
         });
-        return unsub;
     }, [currentUser, monthKey]);
 
     const spendingTransactions = useMemo(() => transactions.filter(tx => !isSavingsTransaction(tx)), [transactions]);
     const totalSpent = useMemo(() => sumTransactionAmounts(spendingTransactions), [spendingTransactions]);
     const unclassifiedExpenseCount = useMemo(() => spendingTransactions.filter((tx) => !tx.category || tx.category === 'Sin clasificar').length, [spendingTransactions]);
 
-    // ─── Income tracking (for savings calc) ───
-    const [allTx, setAllTx] = useState([]);
     const [creditCards, setCreditCards] = useState([]);
 
     useEffect(() => {
         if (!currentUser || !db) return;
-        return onSnapshot(query(collection(db, 'transactions'), where('userId', '==', currentUser.uid)), snap => {
-            setAllTx(snap.docs.map(d => ({ id: d.id, ...d.data() })));
-        });
-    }, [currentUser]);
-
-    useEffect(() => {
-        if (!currentUser || !db || !appId) return;
         return onSnapshot(collection(db, 'users', currentUser.uid, 'creditCards'), snap => {
             setCreditCards(snap.docs.map(d => ({ id: d.id, ...d.data() })));
         });
-    }, [currentUser, appId]);
+    }, [currentUser]);
 
-    const monthlyIncomeTransactions = useMemo(() => getMonthlyIncomeTransactions(allTx, monthKey), [allTx, monthKey]);
+    const monthlyIncomeTransactions = useMemo(() => getMonthlyIncomeTransactions(allTx, monthKey, currency), [allTx, monthKey, currency]);
     const monthlyIncome = useMemo(() => sumTransactionAmounts(monthlyIncomeTransactions), [monthlyIncomeTransactions]);
 
     const [recurring, setRecurring] = useState([]);
@@ -116,19 +116,19 @@ export default function MonthlyBudget() {
     }, [currentUser]);
 
     const recurringOverview = useMemo(
-        () => getRecurringBudgetOverview(recurring, monthKey),
-        [recurring, monthKey],
+        () => getRecurringBudgetOverview(cardCommitments(recurring, creditCards, monthKey, currency), monthKey, currency),
+        [recurring, creditCards, monthKey, currency],
     );
-    const totalRecurrentesPendientes = recurringOverview.totalPending;
 
-    const totalCardDebt = useMemo(() => creditCards.reduce((s, c) => s + getCardBalanceDOP(c), 0), [creditCards]);
-    const credimasDebt = useMemo(() => creditCards.reduce((s, c) => s + (c.credimasTotalAdeudado || 0), 0), [creditCards]);
+
+    const totalCardDebt = useMemo(() => creditCards.reduce((s, c) => s + cents(currency==='DOP' ? getCardBalanceDOP(c) : c.balanceUSD ?? c.balanceDolaresALaFecha ?? 0), 0)/100, [creditCards,currency]);
+    const credimasDebt = useMemo(() => currency==='DOP' ? creditCards.reduce((s, c) => s + cents(c.credimasTotalAdeudado || 0), 0)/100 : 0, [creditCards,currency]);
     const totalDeudaGlobal = totalCardDebt + (loans.reduce((s, l) => s + (l.balancePendiente || 0), 0)) + credimasDebt;
     const ahorroRecomendado = useMemo(() => calcAhorroRecomendado(monthlyIncome, totalDeudaGlobal), [monthlyIncome, totalDeudaGlobal]);
-    const disponibleReal = Math.max(globalLimit - totalSpent - totalCuotasPendientes - totalRecurrentesPendientes - ahorroRecomendado, 0);
+    const disponibleReal = (cents(globalLimit) - cents(totalSpent)) / 100;
 
     const spendingByCategory = useMemo(() => {
-        const map = {};
+        const map = Object.create(null);
         spendingTransactions.forEach(tx => {
             const cat = tx.category || 'Sin clasificar';
             map[cat] = (map[cat] || 0) + getTransactionAmountMinor(tx);
@@ -141,24 +141,13 @@ export default function MonthlyBudget() {
         return Array.from(set);
     }, [categoryLimits, spendingByCategory]);
 
-    const formatMoney = useCallback((n) => new Intl.NumberFormat('es-DO', { minimumFractionDigits: 0, maximumFractionDigits: 0 }).format(n), []);
+    const formatMoney = useCallback((n) => new Intl.NumberFormat('es-DO', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(n), []);
 
     const automaticPayments = useMemo(
-        () => transactions.filter((transaction) => transaction.automaticPayment),
-        [transactions],
+        () => allTx.filter(tx => tx.currency === currency && tx.automaticPayment && !isLegacyUnposted(tx)),
+        [allTx,currency],
     );
-    const totalAutomaticPayments = useMemo(
-        () => automaticPayments.reduce((sum, transaction) => sum + Number(transaction.amount || 0), 0),
-        [automaticPayments],
-    );
-    const automaticPaymentsUSD = useMemo(
-        () => getMonthlyExpenseTransactions(allTx, monthKey, 'USD').filter(transaction => transaction.automaticPayment),
-        [allTx, monthKey],
-    );
-    const totalAutomaticPaymentsUSD = useMemo(
-        () => automaticPaymentsUSD.reduce((sum, transaction) => sum + Number(transaction.amount || 0), 0),
-        [automaticPaymentsUSD],
-    );
+    const totalAutomaticPayments = automaticPayments.reduce((sum,tx)=>sum+cents(tx.amount),0)/100;
 
     const startEditing = () => {
         setTempGlobal(String(globalLimit || ''));
@@ -170,10 +159,14 @@ export default function MonthlyBudget() {
         if (!currentUser || !db) return;
         setSaving(true);
         try {
-            const parsed = parseFloat(tempGlobal) || 0;
-            const parsedCats = {};
+            if ([tempGlobal,...Object.values(tempCats)].some(x=>x!==''&&!/^\d+(?:[.]\d{1,2})?$/.test(String(x)))) {
+                setBudgetNotice({type:'error',text:'Usa límites positivos con hasta dos decimales.'});
+                return;
+            }
+            const parsed = Number(tempGlobal) || 0;
+            const parsedCats = Object.create(null);
             Object.entries(tempCats).forEach(([k, v]) => { const n = parseFloat(v); if (n > 0) parsedCats[k] = n; });
-            await setDoc(doc(db, 'users', currentUser.uid, 'budgets', monthKey), { globalLimit: parsed, categoryLimits: parsedCats, updatedAt: serverTimestamp() });
+            await setDoc(doc(db, 'users', currentUser.uid, 'budgets', budgetId), { currency, monthKey, globalLimit: parsed, categoryLimits: parsedCats, updatedAt: serverTimestamp() });
             setEditing(false);
             setBudgetNotice({ type: 'success', text: 'Presupuesto actualizado correctamente.' });
         } catch {
@@ -187,8 +180,8 @@ export default function MonthlyBudget() {
         if (!currentUser || !db || !resetAcknowledged) return;
         setResetting(true);
         try {
-            await setDoc(doc(db, 'users', currentUser.uid, 'budgets', monthKey), {
-                globalLimit: 0,
+            await setDoc(doc(db, 'users', currentUser.uid, 'budgets', budgetId), {
+                currency, monthKey, globalLimit: 0,
                 categoryLimits: {},
                 resetAt: serverTimestamp(),
                 resetNoticeVersion: 1,
@@ -207,21 +200,26 @@ export default function MonthlyBudget() {
         }
     };
 
-    const globalPct = globalLimit > 0 ? Math.min(Math.round((totalSpent / globalLimit) * 100), 100) : 0;
+    const globalPct = globalLimit > 0 ? Math.round((totalSpent / globalLimit) * 100) : 0;
 
     const MONTH_NAMES = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
     const now = new Date();
 
-    const generatePDF = () => {
+    const generatePDF = async () => {
         if (!isPro) {
             setShowPaywall(true);
             return;
         }
 
+        if (!verified) {
+            setBudgetNotice({ type: 'error', text: 'Conéctate para verificar el mes completo antes de exportar.' });
+            return;
+        }
+        const [{default: jsPDF}, {default: autoTable}] = await Promise.all([import('jspdf'), import('jspdf-autotable')]);
         const doc = new jsPDF();
 
         doc.setFontSize(18);
-        doc.text(`Presupuesto Mensual - ${MONTH_NAMES[now.getMonth()]} ${now.getFullYear()}`, 14, 22);
+        doc.text(`Presupuesto Mensual ${currency} - ${MONTH_NAMES[now.getMonth()]} ${now.getFullYear()}`, 14, 22);
 
         doc.setFontSize(11);
         doc.text(`Generado el: ${now.toLocaleDateString()} ${now.toLocaleTimeString()}`, 14, 30);
@@ -231,12 +229,12 @@ export default function MonthlyBudget() {
         // Block 1: Ingresos
         const currentMonthIncomeTxs = monthlyIncomeTransactions;
 
-        doc.autoTable({
+        autoTable(doc, {
             startY: finalY,
             head: [['Ingresos', 'Monto']],
             body: [
-                ...currentMonthIncomeTxs.map(tx => [tx.note || tx.category || 'Ingreso', `RD$ ${formatMoney(tx.amount)}`]),
-                [{ content: 'Total Ingresos', styles: { fontStyle: 'bold' } }, { content: `RD$ ${formatMoney(monthlyIncome)}`, styles: { fontStyle: 'bold' } }]
+                ...currentMonthIncomeTxs.map(tx => [tx.note || tx.category || 'Ingreso', `${currency} ${formatMoney(tx.amount)}`]),
+                [{ content: 'Total Ingresos', styles: { fontStyle: 'bold' } }, { content: `${currency} ${formatMoney(monthlyIncome)}`, styles: { fontStyle: 'bold' } }]
             ],
             theme: 'grid',
             headStyles: { fillColor: [34, 197, 94] }
@@ -245,12 +243,12 @@ export default function MonthlyBudget() {
         finalY = doc.lastAutoTable.finalY + 10;
 
         // Block 2: Gastos Realizados
-        doc.autoTable({
+        autoTable(doc, {
             startY: finalY,
             head: [['Gastos Realizados', 'Categoría', 'Monto']],
             body: [
-                ...transactions.map(tx => [tx.note || 'Gasto', tx.category || 'Otros', `RD$ ${formatMoney(tx.amount)}`]),
-                [{ content: 'Total Gastos', colSpan: 2, styles: { fontStyle: 'bold' } }, { content: `RD$ ${formatMoney(totalSpent)}`, styles: { fontStyle: 'bold' } }]
+                ...spendingTransactions.map(tx => [tx.note || 'Gasto', tx.category || 'Otros', `${currency} ${formatMoney(tx.amount)}`]),
+                [{ content: 'Total Gastos', colSpan: 2, styles: { fontStyle: 'bold' } }, { content: `${currency} ${formatMoney(totalSpent)}`, styles: { fontStyle: 'bold' } }]
             ],
             theme: 'grid',
             headStyles: { fillColor: [239, 68, 68] }
@@ -259,15 +257,15 @@ export default function MonthlyBudget() {
         finalY = doc.lastAutoTable.finalY + 10;
 
         // Block 3: Pagos Realizados
-        const pagosRealizados = recurring.filter(r => (r.paidMonths || []).includes(monthKey));
+        const pagosRealizados = recurringOverview.items.filter(r => r.paidAmount > 0).map(r => ({ ...r, amount: r.paidAmount }));
         const totalPagosRealizados = pagosRealizados.reduce((s, r) => s + (r.amount || 0), 0);
 
-        doc.autoTable({
+        autoTable(doc, {
             startY: finalY,
             head: [['Pagos Fijos/Recurrentes Realizados', 'Categoría', 'Monto']],
             body: [
-                ...pagosRealizados.map(r => [r.name, r.category || 'Otros', `RD$ ${formatMoney(r.amount)}`]),
-                [{ content: 'Total Pagos Realizados', colSpan: 2, styles: { fontStyle: 'bold' } }, { content: `RD$ ${formatMoney(totalPagosRealizados)}`, styles: { fontStyle: 'bold' } }]
+                ...pagosRealizados.map(r => [r.name, r.category || 'Otros', `${currency} ${formatMoney(r.amount)}`]),
+                [{ content: 'Total Pagos Realizados', colSpan: 2, styles: { fontStyle: 'bold' } }, { content: `${currency} ${formatMoney(totalPagosRealizados)}`, styles: { fontStyle: 'bold' } }]
             ],
             theme: 'grid',
             headStyles: { fillColor: [59, 130, 246] }
@@ -276,31 +274,26 @@ export default function MonthlyBudget() {
         finalY = doc.lastAutoTable.finalY + 10;
 
         // Block 4: Pendientes por Realizar
-        const pagosPendientes = recurring.filter(r => {
-            const startStr = r.startDate ? r.startDate.substring(0, 7) : null;
-            if (startStr && startStr > monthKey) return false;
-            return !(r.paidMonths || []).includes(monthKey);
-        });
-
+        const pagosPendientes = recurringOverview.items.filter(r => r.pendingAmount > 0).map(r => ({ ...r, amount: r.pendingAmount }));
         const totalPagPendientes = pagosPendientes.reduce((s, r) => s + (r.amount || 0), 0) + totalCuotasPendientes;
 
-        const pendingBody = pagosPendientes.map(r => [r.name, r.type === 'credit_card' ? 'Tarjeta de Crédito' : (r.category || 'Otros'), `RD$ ${formatMoney(r.amount)}`]);
+        const pendingBody = pagosPendientes.map(r => [r.name, r.type === 'credit_card' ? 'Tarjeta de Crédito' : (r.category || 'Otros'), `${currency} ${formatMoney(r.amount)}`]);
         if (totalCuotasPendientes > 0) {
-            pendingBody.push(['Cuotas de Préstamos Activos', 'Préstamos', `RD$ ${formatMoney(totalCuotasPendientes)}`]);
+            pendingBody.push(['Cuotas de Préstamos Activos', 'Préstamos', `${currency} ${formatMoney(totalCuotasPendientes)}`]);
         }
 
-        doc.autoTable({
+        autoTable(doc, {
             startY: finalY,
             head: [['Pagos Pendientes por Realizar', 'Tipo/Categoría', 'Monto']],
             body: [
                 ...pendingBody,
-                [{ content: 'Total Pendientes', colSpan: 2, styles: { fontStyle: 'bold' } }, { content: `RD$ ${formatMoney(totalPagPendientes)}`, styles: { fontStyle: 'bold' } }]
+                [{ content: 'Total Pendientes', colSpan: 2, styles: { fontStyle: 'bold' } }, { content: `${currency} ${formatMoney(totalPagPendientes)}`, styles: { fontStyle: 'bold' } }]
             ],
             theme: 'grid',
             headStyles: { fillColor: [245, 158, 11] }
         });
 
-        doc.save(`Presupuesto_Mensual_${monthKey}.pdf`);
+        doc.save(`Presupuesto_Mensual_${currency}_${monthKey}.pdf`);
     };
 
     return (
@@ -310,35 +303,40 @@ export default function MonthlyBudget() {
                     <span className="material-symbols-rounded text-2xl text-gray-800">arrow_back_ios_new</span>
                 </button>
                 <h1 className="text-xl font-bold text-gray-900">Presupuesto Mensual</h1>
-                <button onClick={editing ? handleSave : startEditing} className="w-10 h-10 flex items-center justify-center rounded-xl bg-primary/10 hover:bg-primary/20 active:scale-95 transition-all">
+                <button aria-label={editing ? 'Guardar presupuesto' : 'Editar presupuesto'} disabled={saving} onClick={editing ? handleSave : startEditing} className="w-10 h-10 flex items-center justify-center rounded-xl bg-primary/10 hover:bg-primary/20 active:scale-95 transition-all">
                     <span className="material-symbols-rounded text-2xl text-primary">{saving ? 'hourglass_top' : editing ? 'check' : 'edit'}</span>
                 </button>
             </header>
 
             <div className="pt-28 pb-40 px-5 space-y-5">
+                <label className="flex items-center justify-between text-sm text-slate-800">Presupuesto por moneda
+                    <select aria-label="Moneda del presupuesto" disabled={editing||saving||resetting} value={currency} onChange={e=>{ setCurrency(e.target.value);setBudgetNotice(null); }}
+                      className="rounded-xl border-slate-200"><option>DOP</option><option>USD</option></select>
+                </label>
                 {/* Global Budget Card */}
                 <div className="bg-gradient-to-br from-emerald-500 to-teal-600 rounded-[28px] p-6 shadow-lg relative overflow-hidden">
                     <div className="absolute -top-10 -right-8 w-32 h-32 bg-white/10 rounded-full blur-2xl" />
                     <p className="text-white/80 text-xs font-bold uppercase tracking-wider mb-1">{MONTH_NAMES[now.getMonth()]} {now.getFullYear()}</p>
                     {editing ? (
                         <div className="flex items-baseline gap-2 mt-2">
-                            <span className="text-2xl font-bold text-white">RD$</span>
+                            <span className="text-2xl font-bold text-white">{currency}</span>
                             <input type="number" value={tempGlobal} onChange={e => setTempGlobal(e.target.value)} placeholder="0" className="bg-white/20 text-white placeholder:text-white/40 text-3xl font-extrabold rounded-xl px-3 py-1 w-40 outline-none border-none" />
                         </div>
                     ) : (
                         <>
-                            <p className="text-3xl font-extrabold text-white">RD$ {formatMoney(totalSpent)} <span className="text-lg text-white/70">/ {formatMoney(globalLimit)}</span></p>
+                            <p className="text-3xl font-extrabold text-white">{currency} {formatMoney(totalSpent)} <span className="text-lg text-white/70">/ {formatMoney(globalLimit)}</span></p>
                             <div className="w-full h-3 bg-white/20 rounded-full mt-3 overflow-hidden">
-                                <div className={`h-full rounded-full bg-white transition-all duration-700`} style={{ width: `${globalPct}%` }} />
+                                <div className={`h-full rounded-full bg-white transition-all duration-700`} style={{ width: `${Math.max(0,Math.min(globalPct,100))}%` }} />
                             </div>
                             <div className="flex justify-between mt-2">
-                                <span className="text-white/80 text-xs font-semibold">{globalPct}% usado</span>
-                                <span className="text-white/80 text-xs font-semibold">Restante: RD$ {formatMoney(disponibleReal)}</span>
+                                <span className="text-white/80 text-xs font-semibold">{globalLimit ? globalPct + '% usado' : 'Consumo registrado'}</span>
+                                <span className="text-white/80 text-xs font-semibold">{globalLimit ? 'Restante ' + currency + ' ' + formatMoney(disponibleReal) : 'Sin límite'}</span>
                             </div>
                         </>
                     )}
                 </div>
 
+                <p className="text-xs text-slate-600">El restante compara el límite con el consumo registrado. Para descontar pagos futuros y reservas, abre <button className="font-semibold text-emerald-800 underline" onClick={()=>navigate('/plan?currency='+currency)}>Mi plan financiero</button>.</p>
                 {budgetNotice && (
                     <div
                         role="status"
@@ -376,10 +374,10 @@ export default function MonthlyBudget() {
                             </div>
                             <div className="flex-1">
                                 <p className="text-white/80 text-[10px] font-bold uppercase tracking-wider">🎯 Ahorro Recomendado del Mes</p>
-                                <p className="text-2xl font-extrabold text-white">RD$ {formatMoney(ahorroRecomendado)}</p>
+                                <p className="text-2xl font-extrabold text-white">{currency} {formatMoney(ahorroRecomendado)}</p>
                             </div>
                         </div>
-                        <p className="text-white/70 text-[10px] mt-2">Regla adaptativa: {totalDeudaGlobal > monthlyIncome * 0.4 ? 'Ahorro reducido por nivel de deuda' : 'Basado en la regla 50/30/20'}. Ingreso: RD$ {formatMoney(monthlyIncome)}</p>
+                        <p className="text-white/70 text-[10px] mt-2">Regla adaptativa: {totalDeudaGlobal > monthlyIncome * 0.4 ? 'Ahorro reducido por nivel de deuda' : 'Basado en la regla 50/30/20'}. Ingreso: {currency} {formatMoney(monthlyIncome)}</p>
                     </div>
                 )}
 
@@ -387,10 +385,10 @@ export default function MonthlyBudget() {
                     <section aria-labelledby="automatic-payments-title">
                         <div className="flex items-end justify-between mb-3 px-1">
                             <div>
-                                <h3 id="automatic-payments-title" className="text-[17px] font-bold text-gray-900">Pagos registrados automáticamente</h3>
-                                <p className="text-[11px] text-gray-400 mt-0.5">Ya están incluidos en el gasto del mes.</p>
+                                <h3 id="automatic-payments-title" className="text-[17px] font-bold text-gray-900">Pagos registrados</h3>
+                                <p className="text-[11px] text-gray-400 mt-0.5">El consumo excluye pagos de tarjeta y amortización de capital con desglose.</p>
                             </div>
-                            <span className="text-sm font-extrabold text-emerald-600">RD$ {formatMoney(totalAutomaticPayments)}</span>
+                            <span className="text-sm font-extrabold text-emerald-600">{currency} {formatMoney(totalAutomaticPayments)}</span>
                         </div>
                         <div className="bg-white rounded-[24px] p-5 shadow-sm space-y-3">
                             {automaticPayments.map((payment) => (
@@ -404,28 +402,18 @@ export default function MonthlyBudget() {
                                             <p className="text-[10px] text-gray-400">{payment.category || 'Otros'}</p>
                                         </div>
                                     </div>
-                                    <p className="font-extrabold text-sm text-gray-800 shrink-0">RD$ {formatMoney(payment.amount)}</p>
+                                    <p className="font-extrabold text-sm text-gray-800 shrink-0">{currency} {formatMoney(payment.amount)}</p>
                                 </div>
                             ))}
                         </div>
                     </section>
                 )}
 
-                {totalAutomaticPaymentsUSD > 0 && (
-                    <div className="bg-cyan-50 rounded-2xl px-4 py-3 flex items-start gap-3">
-                        <span className="material-symbols-rounded text-cyan-600">currency_exchange</span>
-                        <div>
-                            <p className="text-sm font-bold text-cyan-800">Pagos en USD registrados: US$ {formatMoney(totalAutomaticPaymentsUSD)}</p>
-                            <p className="text-[11px] text-cyan-700 mt-0.5">Se muestran por separado y no se mezclan con el presupuesto en RD$ sin una tasa de cambio.</p>
-                        </div>
-                    </div>
-                )}
-
                 {recurringOverview.items.length > 0 && (
                     <section aria-labelledby="recurring-budget-title">
                         <div className="mb-3 px-1">
                             <h3 id="recurring-budget-title" className="text-[17px] font-bold text-gray-900">Pagos recurrentes del mes</h3>
-                            <p className="text-[11px] text-gray-400 mt-0.5">Comprometido: RD$ {formatMoney(recurringOverview.totalCommitted)} · Pendiente: RD$ {formatMoney(recurringOverview.totalPending)}</p>
+                            <p className="text-[11px] text-gray-400 mt-0.5">Comprometido: {currency} {formatMoney(recurringOverview.totalCommitted)} · Pendiente: {currency} {formatMoney(recurringOverview.totalPending)}</p>
                         </div>
                         <div className="bg-white rounded-[24px] p-5 shadow-sm space-y-3">
                             {recurringOverview.items.map((item) => {
@@ -444,12 +432,12 @@ export default function MonthlyBudget() {
                                                 <p className="font-bold text-sm text-gray-900 truncate">{item.name}</p>
                                                 <p className="text-[10px] text-gray-400">
                                                     {item.category || 'Otros'}
-                                                    {item.startDate ? ` · Día ${Number(item.startDate.slice(8, 10))}` : ''}
+                                                    {' · ' + item.dates.map(d => d.date.slice(8)).join(', ')}
                                                 </p>
                                             </div>
                                         </div>
                                         <div className="text-right shrink-0">
-                                            <p className="font-extrabold text-sm text-gray-800">RD$ {formatMoney(item.amount)}</p>
+                                            <p className="font-extrabold text-sm text-gray-800">{currency} {formatMoney(item.amount)}</p>
                                             <span className={`inline-block text-[10px] font-bold px-2 py-0.5 rounded-full ${statusConfig.classes}`}>{statusConfig.label}</span>
                                         </div>
                                     </div>
@@ -458,11 +446,11 @@ export default function MonthlyBudget() {
                             <div className="border-t border-gray-100 pt-3 grid grid-cols-2 gap-3">
                                 <div>
                                     <p className="text-[10px] font-bold text-gray-400 uppercase">Pagado</p>
-                                    <p className="text-sm font-extrabold text-emerald-600">RD$ {formatMoney(recurringOverview.totalPaid)}</p>
+                                    <p className="text-sm font-extrabold text-emerald-600">{currency} {formatMoney(recurringOverview.totalPaid)}</p>
                                 </div>
                                 <div className="text-right">
                                     <p className="text-[10px] font-bold text-gray-400 uppercase">Pendiente</p>
-                                    <p className="text-sm font-extrabold text-amber-600">RD$ {formatMoney(recurringOverview.totalPending)}</p>
+                                    <p className="text-sm font-extrabold text-amber-600">{currency} {formatMoney(recurringOverview.totalPending)}</p>
                                 </div>
                             </div>
                         </div>
@@ -476,7 +464,7 @@ export default function MonthlyBudget() {
                         {allCategories.map(cat => {
                             const limit = categoryLimits[cat] || 0;
                             const spent = spendingByCategory[cat] || 0;
-                            const pct = limit > 0 ? Math.min(Math.round((spent / limit) * 100), 100) : (spent > 0 ? 100 : 0);
+                            const pct = limit > 0 ? Math.round((spent / limit) * 100) : (spent > 0 ? 100 : 0);
                             const colors = getBarColor(pct);
 
                             return (
@@ -487,7 +475,7 @@ export default function MonthlyBudget() {
                                             <input type="number" value={tempCats[cat] || ''} onChange={e => setTempCats({ ...tempCats, [cat]: e.target.value })} placeholder="Límite" className="w-24 bg-gray-50 text-right rounded-xl px-3 py-1.5 text-sm font-bold outline-none border-none" />
                                         ) : (
                                             <div className="flex items-center gap-2">
-                                                <span className="font-extrabold text-gray-800">RD$ {formatMoney(spent)}</span>
+                                                <span className="font-extrabold text-gray-800">{currency} {formatMoney(spent)}</span>
                                                 {limit > 0 && <span className="text-xs text-gray-400">/ {formatMoney(limit)}</span>}
                                             </div>
                                         )}
@@ -495,11 +483,11 @@ export default function MonthlyBudget() {
                                     {!editing && limit > 0 && (
                                         <>
                                             <div className="w-full h-2 bg-gray-100 rounded-full overflow-hidden">
-                                                <div className={`h-full rounded-full ${colors.bar} transition-all duration-700`} style={{ width: `${pct}%` }} />
+                                                <div className={`h-full rounded-full ${colors.bar} transition-all duration-700`} style={{ width: `${Math.max(0,Math.min(pct,100))}%` }} />
                                             </div>
                                             <div className="flex justify-between mt-1.5">
                                                 <span className={`text-[10px] font-bold ${colors.text}`}>{colors.label} · {pct}%</span>
-                                                <span className="text-[10px] font-semibold text-gray-400">Resta RD$ {formatMoney(Math.max(limit - spent, 0))}</span>
+                                                <span className="text-[10px] font-semibold text-gray-400">Resta {currency} {formatMoney(Math.max(limit - spent, 0))}</span>
                                             </div>
                                         </>
                                     )}
@@ -531,14 +519,14 @@ export default function MonthlyBudget() {
                                         </div>
                                     </div>
                                     <div className="text-right">
-                                        <p className={`font-extrabold text-sm ${loan.pagadoEsteMes ? 'text-green-500 line-through' : 'text-gray-800'}`}>RD$ {formatMoney(loan.cuotaMensual)}</p>
+                                        <p className={`font-extrabold text-sm ${loan.pagadoEsteMes ? 'text-green-500 line-through' : 'text-gray-800'}`}>{currency} {formatMoney(loan.pagadoEsteMes ? loan.cuotaMensual : installment(loan))}</p>
                                         <p className="text-[10px] text-gray-400">{loan.pagadoEsteMes ? 'Pagado' : 'Pendiente'}</p>
                                     </div>
                                 </div>
                             ))}
                             <div className="border-t border-gray-100 pt-3 flex justify-between">
                                 <span className="text-xs font-bold text-gray-500">Total Cuotas Pendientes</span>
-                                <span className="text-sm font-extrabold text-amber-600">RD$ {formatMoney(totalCuotasPendientes)}</span>
+                                <span className="text-sm font-extrabold text-amber-600">{currency} {formatMoney(totalCuotasPendientes)}</span>
                             </div>
                         </div>
                     </div>
@@ -587,7 +575,7 @@ export default function MonthlyBudget() {
                             ¿Restablecer el presupuesto de {MONTH_NAMES[now.getMonth()].toLowerCase()}?
                         </h2>
                         <p id="reset-budget-description" className="text-sm text-gray-500 mt-2 leading-relaxed">
-                            El límite general y los límites por categoría volverán a RD$ 0. Tus transacciones, pagos recurrentes, pagos realizados, préstamos, tarjetas y presupuestos de otros meses se conservarán.
+                            El límite general y los límites por categoría volverán a {currency} 0. Tus transacciones, pagos recurrentes, pagos realizados, préstamos, tarjetas y presupuestos de otros meses se conservarán.
                         </p>
                         <label className="mt-5 flex items-start gap-3 rounded-2xl bg-red-50 p-4 cursor-pointer">
                             <input
@@ -624,7 +612,7 @@ export default function MonthlyBudget() {
             )}
 
             <PaywallModal isOpen={showPaywall} onClose={() => setShowPaywall(false)} />
-            <p className="mx-6 my-4 text-xs text-gray-500">Resumen en DOP de movimientos contabilizados. Otras monedas y registros sin moneda se consultan por separado en Movimientos.</p>
+            <p className="mx-6 my-4 text-xs text-gray-500">Límites y consumos en {currency}. Los movimientos sin moneda quedan separados hasta su conciliación.</p>
             <BottomNav />
         </div>
     );

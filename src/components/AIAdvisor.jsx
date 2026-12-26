@@ -9,27 +9,19 @@ import { analyzeSpending, analyzeSpendingLocal, analyzeLoanStrategy, analyzeLoan
 import BottomNav from './BottomNav';
 import PaywallModal from './PaywallModal';
 import { getTransactionAmountMinor, sumTransactionAmounts } from '../utils/transactionTotals';
+import { shiftMonth } from '../../functions/calendar';
 import { getTransactionCalendarParts } from '../utils/date';
 
 const MONTH_NAMES = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
 const CURRENT_MONTH_KEY = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; };
-const readCachedJSON = (key) => {
-    try {
-        return typeof sessionStorage === 'undefined' ? null : JSON.parse(sessionStorage.getItem(key) || 'null');
-    } catch (parseError) {
-        console.warn(`No se pudo leer el cache de ${key}:`, parseError);
-        return null;
-    }
-};
-
 export default function AIAdvisor() {
     const navigate = useNavigate();
     const { currentUser, isProUser: isPro } = useAuth();
     const { loans } = useLoans(currentUser?.uid);
 
     const [transactions, setTransactions] = useState([]);
-    const [insights, setInsights] = useState(() => readCachedJSON('aiInsights'));
-    const [debtPlan, setDebtPlan] = useState(() => readCachedJSON('aiDebtPlan'));
+    const [analysis, saveAnalysis] = useState(null);
+    const [strategy, saveStrategy] = useState(null);
     const [loading, setLoading] = useState(false);
     const [loadingDebt, setLoadingDebt] = useState(false);
     const [budgetLimit, setBudgetLimit] = useState(0);
@@ -37,7 +29,9 @@ export default function AIAdvisor() {
 
     useEffect(() => {
         if (!currentUser || !db) return;
-        const q = query(collection(db, 'transactions'), where('userId', '==', currentUser.uid));
+        const month = CURRENT_MONTH_KEY();
+        const q = query(collection(db, 'transactions'), where('userId', '==', currentUser.uid),
+            where('date', '>=', month + '-01'), where('date', '<', shiftMonth(month, 1) + '-01'));
         const unsub = onSnapshot(q, snap => {
             setTransactions(snap.docs.map(d => ({ id: d.id, ...d.data() })));
         });
@@ -60,7 +54,7 @@ export default function AIAdvisor() {
         const thisYear = now.getFullYear();
         const incomes = [];
         const expenses = [];
-        const catMap = {};
+        const catMap = Object.create(null);
         projectPostedTransactions(transactions).forEach(tx => {
             const txDate = getTransactionCalendarParts(tx);
             if (!txDate || txDate.month !== thisMonth || txDate.year !== thisYear) return;
@@ -77,7 +71,15 @@ export default function AIAdvisor() {
         return { totalIncome: sumTransactionAmounts(incomes), totalExpense: sumTransactionAmounts(expenses), categories };
     }, [transactions]);
 
-    const formatMoney = useCallback(n => new Intl.NumberFormat('es-DO').format(n), []);
+    const formatMoney = useCallback(n => new Intl.NumberFormat('es-DO', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(n), []);
+
+    // Keep results only in this account's mounted view. A late response for
+    // previous totals or a previous billing month cannot replace current data.
+    const source = JSON.stringify([currentUser?.uid, CURRENT_MONTH_KEY(), isPro, totalIncome, totalExpense, categories, loans, budgetLimit]);
+    const insights = analysis?.source === source ? analysis.value : null;
+    const debtPlan = strategy?.source === source ? strategy.value : null;
+    const setInsights = value => saveAnalysis({ source, value });
+    const setDebtPlan = value => saveStrategy({ source, value });
 
     const handleAnalyze = async () => {
         setLoading(true);
@@ -90,7 +92,6 @@ export default function AIAdvisor() {
             } else {
                 const result = await analyzeSpending({ totalIncome, totalExpense, categories, monthName });
                 setInsights(result);
-                sessionStorage.setItem('aiInsights', JSON.stringify(result));
             }
         } catch (e) {
             console.warn('Gemini failed, using local analysis:', e.message);
@@ -114,7 +115,6 @@ export default function AIAdvisor() {
                     loans, totalIncome, totalExpense, categories, monthName, budgetLimit
                 });
                 setDebtPlan(result);
-                sessionStorage.setItem('aiDebtPlan', JSON.stringify(result));
             }
         } catch (e) {
             console.warn('Gemini loan analysis failed, using local:', e.message);

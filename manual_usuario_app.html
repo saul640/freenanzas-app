@@ -458,6 +458,22 @@
       color: var(--primary-teal);
     }
 
+    @media print {
+      .guide-hero { padding: 0; }
+      .guide-hero h1 { font-size: 24px; margin-bottom: 4px; }
+      .guide-hero h2 { margin: 14px 0 6px; font-size: 20px; }
+      .guide-hero .quick-grid { grid-template-columns: 1fr 1fr; gap: 7px; }
+      .guide-hero .quick-card, .guide-hero .journey-card { padding: 9px 11px; margin: 0; border-radius: 9px; }
+      .guide-hero a span, .guide-hero a strong { font-size: 13px; line-height: 1.3; }
+      .guide-hero .start-steps li, .guide-hero p { margin: 0 0 6px; }
+      .guide-hero .callout { padding: 7px 10px; margin-top: 8px; }
+      h2, h3 { break-after: avoid; }
+      .phone-mockup { width: 202px; border-radius: 30px; }
+      #plan-guia { font-size: 14px; line-height: 1.45; }
+      #plan-guia li, #plan-guia p { margin-bottom: 9px; }
+      #plan-guia h2 { margin: 10px 0; }
+      #plan-guia ol { margin: 12px 0; }
+    }
   </style>
 </head>
 <body>
@@ -495,6 +511,8 @@
       <a class="quick-card" href="#importar-csv"><strong>Importar movimientos CSV</strong><span>Elegir archivo, revisar filas y confirmar el lote.</span></a>
       <a class="quick-card" href="#movimientos-historial"><strong>Consultar movimientos y exportar</strong><span>Ver el historial, filtrar o exportar un informe.</span></a>
       <a class="quick-card" href="#presupuestos-metas"><strong>Consultar análisis y presupuesto</strong><span>Revisar movimientos, límites y ahorro del periodo.</span></a>
+      <a class="quick-card" href="#plan-financiero"><strong>Preparar mi plan financiero</strong><span>Proyectar pagos y cerrar un mes.</span></a>
+      <a class="quick-card" href="#conexiones-mcp"><strong>Conectar un asistente</strong><span>Revisar permisos, importaciones y revocación.</span></a>
       <a class="quick-card" href="#filtro-ia"><strong>Usar Filtro IA</strong><span>Evaluar una compra desde Herramientas Financieras.</span></a>
       <a class="quick-card" href="#escaneo-recibo"><strong>Escanear un recibo</strong><span>Revisar los datos propuestos en el formulario detallado.</span></a>
       <a class="quick-card" href="#tarjetas-credito"><strong>Gestionar tarjetas</strong><span>Agregar una tarjeta y revisar su información.</span></a>
@@ -505,7 +523,7 @@
       <a class="quick-card" href="#11-solucion-problemas"><strong>Resolver un problema</strong><span>Seguir pasos para recuperar el acceso o corregir un error.</span></a>
       <a class="quick-card" href="#13-soporte"><strong>Contactar soporte</strong><span>Consultar el canal de ayuda que muestra la app.</span></a>
     </div>
-    <p class="callout callout-note">Las capturas ilustran pantallas de la app. Los nombres de módulos y pasos se mantienen alineados con las funciones disponibles.</p>
+    <p class="callout callout-note">Las capturas son ilustrativas. Algunas pantallas pueden variar según la versión de la app.</p>
   </section>
 
   <!-- 1. INTRODUCCIÓN -->
@@ -593,9 +611,9 @@
       <div class="feature-text">
         <p>El Dashboard principal es el corazón de la aplicación. Te presenta un resumen visual simple de tus finanzas para reducir el estrés del control financiero:</p>
         <ul>
-          <li><strong>Balance "Para Gastar":</strong> Es tu saldo libre real. Muestra el dinero que te queda tras descontar tus metas de ahorro y tus facturas recurrentes del mes. ¡Gasta este monto sin remordimientos!</li>
-          <li><strong>Balance "Mis Ahorros":</strong> Dinero protegido reservado para tus proyectos futuros y tu Fondo de Emergencia.</li>
-          <li><strong>Privacidad:</strong> el control de cada tarjeta alterna la visibilidad de las cifras principales de «Para Gastar» y «Mis Ahorros».</li>
+          <li><strong>Neto registrado</strong> muestra los ingresos menos gastos y ahorro registrados en la moneda elegida. El saldo del banco y los compromisos pendientes se revisan en <a href="#plan-financiero">Mi plan financiero</a>.</li>
+          <li><strong>Mis Ahorros</strong> muestra el importe que has registrado como ahorro. Freenanzas no transfiere dinero entre bancos.</li>
+          <li>El icono del ojo en ambas tarjetas controla la visibilidad de los importes de Inicio.</li>
           <li><strong>Insight de IA:</strong> Mensajes cortos y motivadores que aparecen en una tarjeta superior, dándote consejos prácticos basados en tus hábitos de la semana.</li>
         </ul>
         <aside class="privacy-advice" aria-label="Consejo de privacidad del Dashboard">
@@ -610,7 +628,7 @@
               <span><span class="privacy-state-label">Cifras principales ocultas</span><span class="privacy-state-copy">Al pulsar de nuevo, estas cifras se muestran.</span></span>
             </div>
           </div>
-          <p class="privacy-limit">El control sustituye solo las cifras principales de esas tarjetas por puntos. Otros importes secundarios del Dashboard pueden seguir visibles; esto no cifra los datos ni los oculta en otras pantallas o exportaciones.</p>
+          <p class="privacy-limit">El control oculta importes, notas de los últimos movimientos y el consejo del día en Inicio. Si abres el detalle o cambias de pantalla, los datos vuelven a estar visibles. Cierra la sesión antes de compartir el dispositivo.</p>
         </aside>
       </div>
     </div>
@@ -678,7 +696,7 @@
       <p class="task-summary"><strong>Qué permite:</strong> guardar un movimiento manual en tu historial. <strong>Necesitas:</strong> haber iniciado sesión y conocer el importe y la fecha.</p>
       <ol>
         <li>En Inicio, elige <strong>Ingresos</strong> o <strong>Gastos</strong>, o abre el botón flotante para registrar.</li>
-        <li>En «Registrar movimiento», confirma el tipo, escribe el importe en RD$ y revisa la fecha.</li>
+        <li>En «Registrar movimiento», confirma el tipo, selecciona DOP o USD, escribe el importe con centavos y revisa la fecha.</li>
         <li>Elige una categoría o «Sin clasificar». Abre «Más detalles» solo si deseas añadir nota, comercio o comprobante.</li>
         <li>Pulsa <strong>Guardar</strong> y espera la confirmación. Luego puedes elegir «Registrar otro».</li>
       </ol>
@@ -699,6 +717,7 @@
       </ol>
       <p><strong>Resultado:</strong> cada fila confirmada queda en el historial de movimientos con referencia a su lote. La importación admite DOP; no convierte otras monedas.</p>
       <p><strong>Si aparecen posibles duplicados:</strong> compara fecha, importe, comercio y fuente. La app propone coincidencias, pero tú decides qué fila incluir. No excluyas una compra legítima solo porque se parece a otra.</p>
+      <p>Revisa la moneda de cada fila. Si el símbolo del importe contradice la columna de moneda, corrige el archivo antes de confirmar. El detalle de gastos permite exportar el periodo completo en PDF y Excel con importes separados por moneda.</p>
       <p><strong>Foto o voz:</strong> en Importar CSV puedes probar estas opciones voluntarias. Hoy son simulaciones que abren el registro manual; no ejecutan OCR ni transcriben audio.</p>
       <p><a href="#consulta">Volver a Consulta rápida</a></p>
     </div>
@@ -714,7 +733,7 @@
       <h3 id="filtro-ia">7.4. Filtro IA Preventivo</h3>
       <p>En Inicio, abre <strong>Filtro IA</strong> dentro de Herramientas Financieras. Escribe qué quieres comprar y su precio, y pulsa <strong>Analizar Compra</strong>. El análisis local está disponible; las respuestas avanzadas dependen del plan. Lee la recomendación como apoyo y comprueba tus cifras antes de decidir.</p>
       <ul>
-        <li><span class="badge badge-teal">Verde 🟢</span> Adelante con la compra. No compromete tu salud financiera.</li>
+        <li><span class="badge badge-teal">Verde 🟢</span> El importe parece caber en los datos registrados. Revisa también los pagos que falten.</li>
         <li><span class="badge badge-gold">Amarillo 🟡</span> Piénsalo dos veces. El gasto afectará levemente tus metas.</li>
         <li><span class="badge badge-pink">Rojo 🔴</span> Alerta. El gasto pone en riesgo el dinero para tus servicios fijos.</li>
       </ul>
@@ -727,26 +746,47 @@
 
     <div class="no-break">
       <h3 id="tarjetas-credito">7.6. Gestión de tarjetas de crédito</h3>
-      <p>Abre <strong>Tarjetas de Crédito</strong> para agregar, editar y revisar una tarjeta. Introduce los datos que solicita el formulario. Si asocias un movimiento a una tarjeta, revisa sus detalles antes de guardarlo.</p>
+      <p>Abre <strong>Tarjetas de Crédito</strong> para agregar, editar y revisar una tarjeta. Una compra aumenta el gasto y la deuda. El abono reduce el efectivo y la deuda. Por ejemplo, una compra de RD$800 y su pago completo suman RD$800 de consumo. Verifica aparte los intereses y las comisiones.</p>
     </div>
 
     <div class="no-break">
       <h3 id="prestamos">7.7. Control de préstamos y deudas</h3>
-      <p>En <strong>Préstamos</strong> puedes agregar, editar y revisar tus deudas. Confirma los datos del saldo, tasa y cuota en el formulario antes de guardar.</p>
+      <p>En <strong>Préstamos</strong> puedes agregar, editar y revisar tus deudas. Confirma el saldo, la tasa, la moneda y la cuota. Si conoces el interés de la cuota, indícalo al registrar el pago. La última cuota limita el capital al saldo pendiente. Deshacer revierte el pago registrado.</p>
     </div>
 
     <div class="no-break">
       <h3 id="gastos-recurrentes">7.8. Gastos recurrentes</h3>
-      <p>Abre <strong>Gastos recurrentes</strong> para registrar o revisar pagos periódicos y su estado. Una ocurrencia prevista no equivale por sí sola a un movimiento contabilizado; revisa los pagos del periodo en «Presupuesto Mensual».</p>
+      <p>Abre <strong>Gastos recurrentes</strong> para registrar o revisar pagos periódicos y su estado. Cada vencimiento tiene una fecha. Un gasto semanal puede vencer cinco veces en el mismo mes. Si vence el 31, en un mes más corto se usa el último día y se conserva el día de origen para los siguientes. Revisa lo pagado y lo pendiente en Presupuesto Mensual.</p>
     </div>
 
     <div class="no-break">
       <h3 id="asesor-ia">7.9. Asesor IA</h3>
+      <p>La prueba incluye hasta 15 solicitudes diarias a la nube y PRO hasta 50, con un máximo de seis por minuto y dos consejos diarios incluidos en ese total. El día se renueva a medianoche UTC. Las solicitudes que llegan al proveedor cuentan aunque falle la respuesta.</p>
       <p>En <strong>Asesor IA</strong> puedes solicitar análisis de gastos y planes para saldar deudas disponibles en tu cuenta. Revisa los datos y el aviso financiero antes de tomar decisiones. La app no sustituye asesoría profesional.</p>
     </div>
   </div>
 
   <!-- 8. FLUJOS PASO A PASO -->
+  <div class="page-break" id="plan-guia">
+    <h2 id="plan-financiero">Mi plan financiero</h2>
+    <p>En Inicio abre <strong>Mi plan financiero</strong>. Selecciona DOP o USD. Las dos monedas se calculan por separado y los movimientos que carecen de moneda quedan pendientes de revisión.</p>
+    <ol>
+      <li>Compara el efectivo estimado con el dinero que tienes en efectivo y bancos. Si confirmas el saldo, incluye los ahorros una sola vez. Registra aparte otros activos.</li>
+      <li>Indica cuánto reservas para tu meta. Revisa los compromisos de los próximos 30 días y cualquier vencimiento anterior aún pendiente de confirmar.</li>
+      <li>Compara las proyecciones a 30, 60 y 90 días. Si añades un ingreso previsto, verifica su día y su importe. Las estimaciones dependen de los datos registrados.</li>
+      <li>En el simulador completa tasas anuales y mínimos. Compara empezar por la tasa mayor o por el saldo menor usando el mismo pago mensual total. Ninguna simulación ordena pagos.</li>
+      <li>En <strong>Cierre mensual</strong> selecciona un mes terminado y despliega la comparación por cuenta. Revisa las diferencias y guarda el resumen. Si aparece un movimiento atrasado, podrás ver el cambio y actualizarlo.</li>
+    </ol>
+    <p>Los movimientos que registras con asistentes pueden requerir conciliación con el saldo manual de cada tarjeta. Usa el estado de cuenta como referencia y evita volver a registrar la misma operación.</p>
+    <h2 id="conexiones-mcp">Conexiones MCP</h2>
+    <ol>
+      <li>En un cliente compatible agrega <strong>https://freenanzas-app.web.app/mcp</strong> como servidor HTTP. Inicia sesión en Freenanzas desde la ventana de autorización y revisa el cliente y los permisos solicitados.</li>
+      <li>Para consultar tus datos, autoriza solo lectura. Para registrar o corregir movimientos, revisa primero la moneda, la cuenta, la fecha y el comprobante. El asistente debe consultar el estado de una solicitud interrumpida antes de repetirla.</li>
+      <li>Para importar, revisa la vista previa y aprueba solo las filas correctas en Freenanzas. Si la autorización caduca, vuelve a comprobar el lote.</li>
+      <li>En Perfil abre <a href="https://freenanzas-app.web.app/mcp/connect">Conexiones MCP</a> para revisar el acceso y revocar los clientes que ya no uses. Nunca compartas tu contraseña ni códigos de acceso por chat.</li>
+    </ol>
+    <p><a href="#consulta">Volver a Consulta rápida</a></p>
+  </div>
   <div class="page-break" id="8-flujos-paso-a-paso">
     <nav class="breadcrumbs" aria-label="Ruta actual"><a href="#consulta">Consulta rápida</a> › Procedimientos</nav>
     <h2>8. Flujos paso a paso</h2>
@@ -792,7 +832,7 @@
       </div>
     </div>
 
-    <div class="page-break no-break">
+    <div class="no-break">
       <h3 id="escaneo-recibo">Escanear un recibo en el formulario detallado (PRO)</h3>
       <ol>
         <li>Desde Inicio, abre la herramienta <strong>Filtro IA</strong>; el formulario detallado incluye el control <strong>Escanear</strong>.</li>
@@ -843,7 +883,7 @@
     <p>Para personalizar Freenanzas a tu medida, la sección de <strong>Perfil</strong> te permite ajustar lo siguiente:</p>
     <ul>
       <li><strong>Perfil y seguridad:</strong> Revisa la información de tu cuenta, opciones de seguridad, ayuda y enlaces legales.</li>
-      <li><strong>Administración de suscripción PRO:</strong> Administra los pagos de tu membresía a través del paywall seguro de la app conectado con los planes de PayPal.</li>
+      <li>En <strong>Mi suscripción</strong> puedes pausar o reanudar la renovación. Para eliminar tu cuenta, inicia sesión de nuevo si se solicita. Cuando hay una suscripción vinculada, el borrado solo continúa tras confirmar su cancelación o vencimiento en PayPal.</li>
       <li><strong>Información legal:</strong> Consulta los términos de uso, políticas de datos y las notas de descargo de responsabilidad sobre consejos financieros de Inteligencia Artificial.</li>
     </ul>
     <div style="text-align: center; margin: 15px 0;">
@@ -909,8 +949,8 @@
     <h2>12. Glosario</h2>
     <p>Para facilitar tu comprensión de los términos utilizados en Freenanzas, a continuación detallamos sus definiciones:</p>
     <ul>
-      <li><strong>Para Gastar:</strong> Saldo disponible después de descontar de tus ingresos del mes tus gastos fijos (recurrentes) y tus metas de ahorro activas.</li>
-      <li><strong>Mis Ahorros:</strong> Saldo protegido que apartas de tu disponible general. Este dinero está enlazado a tus metas de ahorro creadas.</li>
+      <li><strong>Neto registrado</strong> es la diferencia entre ingresos y egresos contabilizados, incluido el ahorro. El dinero libre previsto se calcula por separado en el plan.</li>
+      <li><strong>Mis Ahorros</strong> reúne movimientos registrados en categorías de ahorro. Comprueba el saldo real antes de reservar dinero.</li>
       <li><strong>CSV:</strong> Archivo de texto con filas y columnas que puede importarse tras revisar sus campos.</li>
       <li><strong>Gasto Hormiga:</strong> Pequeñas compras diarias (cafés, dulces, propinas) que de forma individual parecen insignificantes pero que en conjunto representan una fuga importante en tu presupuesto mensual.</li>
       <li><strong>Sin clasificar:</strong> Categoría disponible al guardar un movimiento que todavía no has categorizado.</li>

@@ -33,7 +33,7 @@ copyDir(publicDir, distDir);
 const guideSource = 'manual_usuario_app.html';
 const guidePath = join(distDir, 'guia', 'index.html');
 copyFile(guideSource, guidePath);
-copyFile('manual_usuario_app.pdf', join(distDir, 'manual_usuario_app.pdf'));
+if (!existsSync(join(distDir, 'manual_usuario_app.pdf'))) throw new Error('Falta public/manual_usuario_app.pdf');
 
 const guideAlias = () => `<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Guía de Freenanzas</title><script src="/guide-redirect.js"></script></head><body><p>La guía actual está en <a href="/guia/">Guía de Freenanzas</a>.</p></body></html>`;
 writeFileSync(join(distDir, 'guide-redirect.js'), "location.replace('/guia/' + location.hash);\n", 'utf8');

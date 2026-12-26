@@ -2,6 +2,9 @@ import React, { useState, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../hooks/useAuth';
 import { useLoans } from '../hooks/useLoans';
+import { movementError } from '../lib/finance';
+import { cents, dueOn, installment, period } from '../../functions/calendar';
+import { parseDopToMinorUnits } from '../utils/money';
 import BottomNav from './BottomNav';
 import PaywallModal from './PaywallModal';
 
@@ -15,10 +18,10 @@ const EMPTY_LOAN = {
 };
 
 function getLoanAlert(loan) {
-    if (loan.pagadoEsteMes) return null;
+    if (loan.pagadoEsteMes || !loan.balancePendiente) return null;
     const today = new Date();
     const day = today.getDate();
-    const payDay = loan.diaDePago || 1;
+    const payDay = Number(dueOn(period(), loan.diaDePago || 1).slice(-2));
     const diff = payDay - day;
 
     if (diff < 0) return { type: 'overdue', label: 'Vencido', color: 'bg-red-500', textColor: 'text-red-600', bgLight: 'bg-red-50', icon: 'error' };
@@ -29,16 +32,21 @@ function getLoanAlert(loan) {
 export default function Loans() {
     const navigate = useNavigate();
     const { currentUser, isProUser, isTrialUser } = useAuth();
+    const [currency,setCurrency]=useState('DOP');
+    const [original,setOriginal]=useState(null);
     const canAccessPremium = isProUser || isTrialUser;
-    const { loans, loading, addLoan, updateLoan, deleteLoan, markAsPaid, undoPaid, totalDeuda, totalCuotasMensuales } = useLoans(currentUser?.uid);
+    const { loans, loading, addLoan, updateLoan, deleteLoan, markAsPaid, undoPaid, totalDeuda, totalCuotasMensuales } = useLoans(currentUser?.uid,currency);
 
     const [showForm, setShowForm] = useState(false);
     const [formData, setFormData] = useState(EMPTY_LOAN);
     const [editingId, setEditingId] = useState(null);
+    const [confirm, setConfirm] = useState(null);
+    const [interest, setInterest] = useState('');
+    const [notice, setNotice] = useState('');
     const [saving, setSaving] = useState(false);
     const [confirmDelete, setConfirmDelete] = useState(null);
 
-    const formatMoney = useCallback((n) => new Intl.NumberFormat('es-DO', { minimumFractionDigits: 0, maximumFractionDigits: 0 }).format(n), []);
+    const formatMoney = useCallback((n) => new Intl.NumberFormat('es-DO', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(n), []);
 
     const openAdd = () => {
         setFormData(EMPTY_LOAN);
@@ -50,28 +58,36 @@ export default function Loans() {
         setFormData({
             nombrePrestamo: loan.nombrePrestamo || '',
             montoTotalAcordado: String(loan.montoTotalAcordado || ''),
-            balancePendiente: String(loan.balancePendiente || ''),
+            balancePendiente: String(loan.balancePendiente ?? ''),
             tasaInteres: String(loan.tasaInteres || ''),
             cuotaMensual: String(loan.cuotaMensual || ''),
             diaDePago: String(loan.diaDePago || ''),
         });
+        setOriginal(loan);
         setEditingId(loan.id);
         setShowForm(true);
     };
 
     const handleSave = async () => {
         if (!formData.nombrePrestamo.trim() || !formData.cuotaMensual) return;
+        if (![formData.cuotaMensual, formData.montoTotalAcordado].every(parseDopToMinorUnits)
+            || (formData.balancePendiente !== '' && Number(formData.balancePendiente) !== 0 && !parseDopToMinorUnits(formData.balancePendiente))
+            || Number(formData.tasaInteres) < 0 || !Number.isInteger(Number(formData.diaDePago)) || Number(formData.diaDePago) < 1 || Number(formData.diaDePago) > 31) {
+            setNotice('Revisa el total, la cuota, el saldo y el día de pago (1 a 31).');
+            return;
+        }
         setSaving(true);
+        setNotice('');
         try {
             if (editingId) {
                 await updateLoan(editingId, {
                     nombrePrestamo: formData.nombrePrestamo.trim(),
                     montoTotalAcordado: Number(formData.montoTotalAcordado) || 0,
-                    balancePendiente: Number(formData.balancePendiente) || 0,
+                    balancePendiente: formData.balancePendiente === '' ? original.balancePendiente : Number(formData.balancePendiente),
                     tasaInteres: Number(formData.tasaInteres) || 0,
                     cuotaMensual: Number(formData.cuotaMensual) || 0,
                     diaDePago: Number(formData.diaDePago) || 1,
-                });
+                }, original);
             } else {
                 await addLoan(formData);
             }
@@ -79,7 +95,7 @@ export default function Loans() {
             setFormData(EMPTY_LOAN);
             setEditingId(null);
         } catch (e) {
-            console.error('Error saving loan:', e);
+            setNotice(e.code ? movementError(e) : e.message);
         }
         setSaving(false);
     };
@@ -89,12 +105,22 @@ export default function Loans() {
         setConfirmDelete(null);
     };
 
-    const handleTogglePaid = async (loan) => {
-        if (loan.pagadoEsteMes) {
-            await undoPaid(loan);
-        } else {
-            await markAsPaid(loan);
-        }
+    const handleTogglePaid = async loan => {
+        setSaving(true);
+        setNotice('');
+        try {
+            if (loan.pagadoEsteMes) await undoPaid(loan);
+            else {
+                const value = Number(interest || 0);
+                if (value < 0 || value >= loan.cuotaMensual || (value && !parseDopToMinorUnits(interest))) {
+                    setNotice('El interés debe ser menor que la cuota, con hasta dos decimales.');
+                    return;
+                }
+                await markAsPaid(loan, cents(value));
+            }
+            setConfirm(null);
+        } catch (error) { setNotice(movementError(error)); }
+        finally { setSaving(false); }
     };
 
     const [showPaywall, setShowPaywall] = useState(false);
@@ -139,15 +165,20 @@ export default function Loans() {
                 </header>
 
                 <div className="pt-28 pb-28 px-5 space-y-5">
+                    <label className="flex justify-between text-sm text-slate-800">Préstamos por moneda
+                        <select className="rounded-xl border-slate-200" disabled={showForm||saving} value={currency} onChange={e=>{setCurrency(e.target.value);setConfirm(null);setNotice('');}}>
+                            <option>DOP</option><option>USD</option>
+                        </select>
+                    </label>
                     {/* Summary Card */}
                     <div className="bg-gradient-to-br from-amber-500 to-orange-600 rounded-[28px] p-6 shadow-lg relative overflow-hidden">
                         <div className="absolute -top-10 -right-8 w-32 h-32 bg-white/10 rounded-full blur-2xl" />
                         <p className="text-white/80 text-xs font-bold uppercase tracking-wider mb-1">Deuda Total Pendiente</p>
-                        <p className="text-3xl font-extrabold text-white">RD$ {formatMoney(totalDeuda)}</p>
+                        <p className="text-3xl font-extrabold text-white">{currency} {formatMoney(totalDeuda)}</p>
                         <div className="flex gap-4 mt-3">
                             <div className="bg-white/15 rounded-2xl px-4 py-2">
                                 <p className="text-white/70 text-[10px] font-bold uppercase">Cuotas/Mes</p>
-                                <p className="text-white font-extrabold text-lg">RD$ {formatMoney(totalCuotasMensuales)}</p>
+                                <p className="text-white font-extrabold text-lg">{currency} {formatMoney(totalCuotasMensuales)}</p>
                             </div>
                             <div className="bg-white/15 rounded-2xl px-4 py-2">
                                 <p className="text-white/70 text-[10px] font-bold uppercase">Préstamos</p>
@@ -206,7 +237,7 @@ export default function Loans() {
                                         {alert && (
                                             <div className={`flex items-center gap-2 ${alert.bgLight} rounded-xl px-3 py-2 mb-3`}>
                                                 <span className={`material-symbols-rounded text-lg ${alert.textColor}`}>{alert.icon}</span>
-                                                <span className={`text-xs font-bold ${alert.textColor}`}>{alert.label} — Cuota: RD$ {formatMoney(loan.cuotaMensual)}</span>
+                                                <span className={`text-xs font-bold ${alert.textColor}`}>{alert.label} — Cuota: {currency} {formatMoney(installment(loan))}</span>
                                             </div>
                                         )}
 
@@ -214,11 +245,11 @@ export default function Loans() {
                                         <div className="flex justify-between items-center mb-2">
                                             <div>
                                                 <p className="text-xs text-gray-400">Pendiente</p>
-                                                <p className="font-extrabold text-gray-800">RD$ {formatMoney(loan.balancePendiente)}</p>
+                                                <p className="font-extrabold text-gray-800">{currency} {formatMoney(loan.balancePendiente)}</p>
                                             </div>
                                             <div className="text-right">
                                                 <p className="text-xs text-gray-400">Cuota Mensual</p>
-                                                <p className="font-extrabold text-gray-800">RD$ {formatMoney(loan.cuotaMensual)}</p>
+                                                <p className="font-extrabold text-gray-800">{currency} {formatMoney(loan.cuotaMensual)}</p>
                                             </div>
                                         </div>
 
@@ -231,21 +262,36 @@ export default function Loans() {
                                         </div>
                                         <div className="flex justify-between mb-3">
                                             <span className="text-[10px] font-bold text-gray-400">{progress}% pagado</span>
-                                            <span className="text-[10px] text-gray-400">Total: RD$ {formatMoney(loan.montoTotalAcordado)}</span>
+                                            <span className="text-[10px] text-gray-400">Total: {currency} {formatMoney(loan.montoTotalAcordado)}</span>
                                         </div>
 
+                                        {confirm === loan.id && (
+                                            <div className="my-3 rounded-2xl bg-slate-50 p-4 text-sm">
+                                                {loan.pagadoEsteMes ? <p>¿Restaurar el capital y anular el último registro de pago?</p> : <>
+                                                    <label className="block">Intereses incluidos en esta cuota ({currency})
+                                                        <input className="my-2 rounded-xl w-full" type="number" min="0" step="0.01" value={interest}
+                                                            placeholder="0.00" onChange={e => setInterest(e.target.value)} />
+                                                    </label>
+                                                    <p className="text-xs text-slate-600">Usa el desglose del banco. Si el saldo ya incluye intereses, deja el campo vacío.</p>
+                                                    <p className="my-2 font-bold">Registrar {currency} {formatMoney(Math.min(loan.cuotaMensual, loan.balancePendiente + Number(interest || 0)))}</p>
+                                                </>}
+                                                {notice && <p role="alert" className="text-red-700">{notice}</p>}
+                                                <button disabled={saving} onClick={() => handleTogglePaid(loan)} className="mt-2 text-white rounded-xl bg-emerald-800 px-3 py-2">Confirmar</button>
+                                                <button disabled={saving} className="px-3" onClick={() => setConfirm(null)}>Cancelar</button>
+                                            </div>
+                                        )}
                                         {/* Actions */}
                                         <div className="flex gap-2">
                                             <button
-                                                onClick={() => handleTogglePaid(loan)}
-                                                disabled={loan.balancePendiente <= 0}
+                                                onClick={() => { setInterest(''); setNotice(''); setConfirm(loan.id); }}
+                                                disabled={saving || (loan.pagadoEsteMes ? !loan.lastPaymentId : loan.balancePendiente <= 0)}
                                                 className={`flex-1 flex items-center justify-center gap-2 py-2.5 rounded-2xl font-bold text-sm transition-all active:scale-[0.97] ${loan.pagadoEsteMes
                                                     ? 'bg-green-50 text-green-600 border border-green-200'
                                                     : 'bg-primary/10 text-primary hover:bg-primary/20'
                                                     } disabled:opacity-40`}
                                             >
                                                 <span className="material-symbols-rounded text-lg">{loan.pagadoEsteMes ? 'undo' : 'check'}</span>
-                                                {loan.pagadoEsteMes ? 'Deshacer Pago' : 'Marcar Pagado'}
+                                                {loan.pagadoEsteMes ? (loan.lastPaymentId ? 'Deshacer pago' : 'Pago histórico') : loan.balancePendiente ? 'Registrar pago' : 'Saldado'}
                                             </button>
                                             {confirmDelete === loan.id ? (
                                                 <button onClick={() => handleDelete(loan.id)} className="px-4 py-2.5 rounded-2xl bg-red-500 text-white font-bold text-sm active:scale-[0.97] transition-all">
@@ -317,7 +363,7 @@ export default function Loans() {
                                         />
                                     </div>
                                     <div>
-                                        <label className="text-xs font-bold text-gray-500 uppercase tracking-wider">Cuota RD$</label>
+                                        <label className="text-xs font-bold text-gray-500 uppercase tracking-wider">Cuota {currency}</label>
                                         <input
                                             type="number"
                                             value={formData.cuotaMensual}
@@ -341,6 +387,7 @@ export default function Loans() {
                                 </div>
                             </div>
 
+                            {notice && <p role="alert" className="text-sm text-red-700">{notice}</p>}
                             <button
                                 onClick={handleSave}
                                 disabled={saving || !formData.nombrePrestamo.trim() || !formData.cuotaMensual}
