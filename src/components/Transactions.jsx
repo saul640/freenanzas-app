@@ -2,13 +2,14 @@ import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../hooks/useAuth';
 import { useTransactions } from '../hooks/useTransactions';
-import { formatMoney, formatDate, getCategoryIcon, getCategoryColor } from '../utils/format';
+import { formatDate, getCategoryIcon, getCategoryColor } from '../utils/format';
 import { collection, onSnapshot } from 'firebase/firestore';
 import { db } from '../firebase';
 import BottomNav from './BottomNav';
 import PendingPayments from './PendingPayments';
 import TransactionDetailModal from './TransactionDetailModal';
 import PaywallModal from './PaywallModal';
+import { formatTransactionMoney, getTransactionSign, getOperationLabel } from '../utils/accounting';
 
 export default function Transactions() {
     const navigate = useNavigate();
@@ -101,12 +102,12 @@ export default function Transactions() {
                                         </div>
                                         <div className="min-w-0">
                                             <p className="font-semibold text-sm truncate">{tx.note || tx.description || tx.category}</p>
-                                            <p className="text-xs text-gray-400 mt-0.5">{formatDate(tx.date ? new Date(`${tx.date}T12:00:00`) : tx.timestamp || tx.createdAt)}</p>
+                                            <p className="text-xs text-gray-400 mt-0.5">{formatDate(tx.date ? new Date(`${tx.date}T12:00:00`) : tx.timestamp || tx.createdAt)} · {getOperationLabel(tx)}{tx.schemaVersion === 2 ? ` · ${tx.status}` : ''}</p>
                                         </div>
                                     </div>
                                     <div className="flex items-center gap-2 shrink-0 ml-3">
                                         <span className={`font-bold text-sm ${tx.type === 'expense' ? 'text-gray-800' : 'text-primary'}`}>
-                                            {tx.type === 'expense' ? '- ' : '+ '}RD$ {formatMoney(tx.amount)}
+                                            {getTransactionSign(tx)}{formatTransactionMoney(tx)}
                                         </span>
                                         <span className="material-symbols-rounded text-gray-300 text-base group-hover:text-primary transition-colors">chevron_right</span>
                                     </div>

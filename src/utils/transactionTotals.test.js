@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { calculateTransactionTotals } from './transactionTotals';
 
 describe('calculateTransactionTotals', () => {
-  const income = { id: 'income-1', type: 'income', amountMinor: 100001, amount: 1000.01, category: 'Salario' };
-  const expense = { id: 'expense-1', type: 'expense', amountMinor: 1234, amount: 12.34, category: 'Sin clasificar' };
+  const income = { id: 'income-1', currency: 'DOP', type: 'income', amountMinor: 100001, amount: 1000.01, category: 'Salario' };
+  const expense = { id: 'expense-1', currency: 'DOP', type: 'expense', amountMinor: 1234, amount: 12.34, category: 'Sin clasificar' };
 
   it('includes unclassified expenses in totals while marking category data incomplete', () => {
     expect(calculateTransactionTotals([income, expense])).toEqual({
@@ -23,12 +23,12 @@ describe('calculateTransactionTotals', () => {
   });
 
   it('keeps legacy decimal movements compatible', () => {
-    expect(calculateTransactionTotals([{ type: 'expense', amount: 0.1 }]).expense).toBe(0.1);
+    expect(calculateTransactionTotals([{ currency: 'DOP', type: 'expense', amount: 0.1 }]).expense).toBe(0.1);
   });
 
   it('keeps unclassified income in balances and ignores transfers in income and expense totals', () => {
     const totals = calculateTransactionTotals([
-      { type: 'income', amountMinor: 300, amount: 3, category: 'Sin clasificar' },
+      { currency: 'DOP', type: 'income', amountMinor: 300, amount: 3, category: 'Sin clasificar' },
       { type: 'transfer', amountMinor: 50000, amount: 500, category: 'Transferencia' },
     ]);
     expect(totals.income).toBe(3);

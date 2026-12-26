@@ -1,3 +1,4 @@
+import { projectPostedTransactions } from '../utils/accounting';
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../hooks/useAuth';
@@ -60,7 +61,7 @@ export default function AIAdvisor() {
         const incomes = [];
         const expenses = [];
         const catMap = {};
-        transactions.forEach(tx => {
+        projectPostedTransactions(transactions).forEach(tx => {
             const txDate = getTransactionCalendarParts(tx);
             if (!txDate || txDate.month !== thisMonth || txDate.year !== thisYear) return;
             if (tx.type === 'income') incomes.push(tx);
@@ -391,6 +392,7 @@ export default function AIAdvisor() {
             </div>
 
             <PaywallModal isOpen={showPaywall} onClose={() => setShowPaywall(false)} />
+            <p className="mx-6 my-4 text-xs text-gray-500">Resumen en DOP de movimientos contabilizados. Otras monedas y registros sin moneda se consultan por separado en Movimientos.</p>
             <BottomNav />
         </div>
     );

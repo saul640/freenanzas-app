@@ -1,3 +1,4 @@
+import { isLedgerTransaction } from '../utils/accounting';
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { collection, doc, onSnapshot, query, where, writeBatch } from 'firebase/firestore';
 import { db } from '../firebase';
@@ -152,6 +153,7 @@ export default function PendingPayments() {
         });
 
         transactions.forEach(tx => {
+            if (isLedgerTransaction(tx) || tx.currency !== 'DOP') return;
             if (tx.estado === 'pendiente' || tx.status === 'pendiente') {
                 const txDate = tx.date ? new Date(tx.date) : now;
                 const isOverdue = txDate < new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);

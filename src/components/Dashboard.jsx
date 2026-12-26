@@ -3,13 +3,13 @@ import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../hooks/useAuth';
 import { useLoans } from '../hooks/useLoans';
 import { useDailyInsight } from '../hooks/useDailyInsight';
-import { collection, query, where, onSnapshot, orderBy } from 'firebase/firestore';
+import { collection, query, where, onSnapshot } from 'firebase/firestore';
 import { db } from '../firebase';
 import BottomNav from './BottomNav';
 import PaywallModal from './PaywallModal';
-import { formatMoney, formatDate, getCategoryIcon, getCategoryColor } from '../utils/format';
+import { formatDate, getCategoryIcon, getCategoryColor } from '../utils/format';
 import TransactionDetailModal from './TransactionDetailModal';
-import { calculateTransactionTotals } from '../utils/transactionTotals';
+import { summarizeTransactions, formatMinorMoney, formatTransactionMoney, getTransactionSign } from '../utils/accounting';
 
 export default function Dashboard() {
     const navigate = useNavigate();
@@ -19,7 +19,13 @@ export default function Dashboard() {
     const canAccessPremium = isProUser || isTrialUser;
 
     const [transactions, setTransactions] = useState([]);
-    const [balance, setBalance] = useState({ total: 0, income: 0, expense: 0, savings: 0, spendingExpense: 0, available: 0, unclassifiedCount: 0 });
+    const [selectedCurrency, setSelectedCurrency] = useState('DOP');
+    const balances = useMemo(() => summarizeTransactions(transactions), [transactions]);
+    const currentBalance = balances.find(item => (item.currency || 'UNKNOWN') === selectedCurrency) || balances[0] || { currency: 'DOP', scale: 2, incomeMinor: '0', expenseMinor: '0', savingsMinor: '0', spendingExpenseMinor: '0', availableMinor: '0' };
+    // Numeric values are only for visual chart ratios; money labels use exact strings.
+    const balance = Object.fromEntries(['income', 'expense', 'savings', 'spendingExpense', 'available'].map(key => [key, Number(currentBalance[`${key}Minor`])]));
+    balance.unclassifiedCount = transactions.filter(tx => (tx.currency || 'UNKNOWN') === (currentBalance.currency || 'UNKNOWN') && (!tx.category || tx.category === 'Sin clasificar')).length;
+    const balanceMoney = (key) => formatMinorMoney(currentBalance[`${key}Minor`], currentBalance.scale, currentBalance.currency);
     const [showBalance, setShowBalance] = useState(true);
     const [balanceTab, setBalanceTab] = useState('spending');
     const [selectedTx, setSelectedTx] = useState(null);
@@ -47,15 +53,15 @@ export default function Dashboard() {
 
         const q = query(
             collection(db, 'transactions'),
-            where('userId', '==', currentUser.uid),
-            orderBy('timestamp', 'desc')
+            where('userId', '==', currentUser.uid)
         );
 
         const unsubscribe = onSnapshot(q, (snapshot) => {
-            const txs = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
-            setTransactions(txs);
-            setBalance(calculateTransactionTotals(txs));
-        });
+            const rows = snapshot.docs.map(doc => ({ ...doc.data(), id: doc.id }));
+            const sortTime = tx => tx.date ? Date.parse(`${tx.date}T12:00:00`) || 0 : tx.timestamp?.toMillis?.() || tx.timestamp?.toDate?.().getTime() || 0;
+            rows.sort((a, b) => sortTime(b) - sortTime(a) || String(a.id).localeCompare(String(b.id)));
+            setTransactions(rows);
+        }, (error) => console.error('Error loading transactions:', error));
 
         return unsubscribe;
     }, [currentUser]);
@@ -152,6 +158,15 @@ export default function Dashboard() {
             {/* Content */}
             <div className="flex-1 overflow-y-auto px-6 space-y-5 pb-40">
 
+                {balances.length > 0 && (
+                    <label className="flex items-center justify-between gap-3 text-sm text-gray-600">
+                        Resumen por moneda
+                        <select aria-label="Moneda del resumen" className="rounded-xl border-gray-200 bg-white p-2" value={currentBalance.currency || 'UNKNOWN'} onChange={event => setSelectedCurrency(event.target.value)}>
+                            {balances.map(item => <option key={item.currency || 'UNKNOWN'} value={item.currency || 'UNKNOWN'}>{item.currency || 'Moneda sin registrar'}</option>)}
+                        </select>
+                    </label>
+                )}
+                {currentBalance.missingCurrency && <p className="text-xs text-amber-700">Estos registros antiguos no indican moneda. Se muestran separados hasta que la confirmes.</p>}
                 {/* Balance Tabs */}
                 <div className="flex p-1 bg-gray-100 dark:bg-slate-800 rounded-2xl shadow-sm border border-gray-200/50 dark:border-slate-700">
                     <button
@@ -199,9 +214,9 @@ export default function Dashboard() {
                         </div>
                         <h2 className="relative z-10 text-4xl font-bold text-white mt-2">
                             {showBalance ? (
-                                <>RD$ {formatMoney(balance.available)}<span className="text-xl text-white/70">.00</span></>
+                                balanceMoney('available')
                             ) : (
-                                'RD$ ••••••'
+                                `${currentBalance.currency || 'Moneda sin registrar'} ••••••`
                             )}
                         </h2>
                         <div className="relative z-10 flex items-center gap-3 mt-3">
@@ -214,7 +229,7 @@ export default function Dashboard() {
                             {balance.savings > 0 && (
                                 <p className="text-[11px] text-white/70 inline-flex items-center gap-1 bg-white/10 px-2 py-1 rounded-full">
                                     <span className="material-symbols-rounded text-xs">lock</span>
-                                    RD$ {formatMoney(balance.savings)} en ahorro
+                                    {balanceMoney('savings')} en ahorro
                                 </p>
                             )}
                         </div>
@@ -241,9 +256,9 @@ export default function Dashboard() {
                         </div>
                         <h2 className="relative z-10 text-4xl font-bold text-white mt-2">
                             {showBalance ? (
-                                <>RD$ {formatMoney(balance.savings)}<span className="text-xl text-white/70">.00</span></>
+                                balanceMoney('savings')
                             ) : (
-                                'RD$ ••••••'
+                                `${currentBalance.currency || 'Moneda sin registrar'} ••••••`
                             )}
                         </h2>
                         <div className="relative z-10 flex items-center gap-3 mt-3">
@@ -254,7 +269,7 @@ export default function Dashboard() {
                             {balance.available > 0 && (
                                 <p className="text-[11px] text-white/70 inline-flex items-center gap-1 bg-white/10 px-2 py-1 rounded-full">
                                     <span className="material-symbols-rounded text-xs">account_balance_wallet</span>
-                                    RD$ {formatMoney(balance.available)} disponible
+                                    {balanceMoney('available')} disponible
                                 </p>
                             )}
                         </div>
@@ -393,12 +408,12 @@ export default function Dashboard() {
                     <div className="flex items-center justify-between mb-5">
                         <div className="flex-1">
                             <p className="text-xs text-gray-500 mb-1 flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full bg-primary shadow-sm shadow-primary/30"></span> Ingresos</p>
-                            <p className="font-bold text-xl text-gray-800">RD$ {formatMoney(balance.income)}</p>
+                            <p className="font-bold text-xl text-gray-800">{balanceMoney('income')}</p>
                         </div>
                         <div className="w-px h-12 bg-gray-100 mx-4"></div>
                         <div className="flex-1 text-right">
                             <p className="text-xs text-gray-500 mb-1 flex items-center justify-end gap-1.5"><span className="w-2.5 h-2.5 rounded-full bg-red-500 shadow-sm shadow-red-500/30"></span> Gastos</p>
-                            <p className="font-bold text-xl text-gray-800">RD$ {formatMoney(balance.spendingExpense)}</p>
+                            <p className="font-bold text-xl text-gray-800">{balanceMoney('spendingExpense')}</p>
                         </div>
                     </div>
 
@@ -409,7 +424,7 @@ export default function Dashboard() {
                                 <span className="w-2.5 h-2.5 rounded-full bg-indigo-500 shadow-sm shadow-indigo-500/30"></span>
                                 <p className="text-xs font-semibold text-indigo-600 dark:text-indigo-400">Ahorrado este mes</p>
                             </div>
-                            <p className="font-bold text-indigo-700 dark:text-indigo-300">RD$ {formatMoney(balance.savings)}</p>
+                            <p className="font-bold text-indigo-700 dark:text-indigo-300">{balanceMoney('savings')}</p>
                         </div>
                     )}
 
@@ -478,7 +493,7 @@ export default function Dashboard() {
                                         </div>
                                     </div>
                                     <span className={`font-bold text-sm ${tx.type === 'expense' ? 'text-gray-800 dark:text-zinc-100' : 'text-primary dark:text-green-400'}`}>
-                                        {tx.type === 'expense' ? '- ' : '+ '}RD$ {formatMoney(tx.amount)}
+                                        {getTransactionSign(tx)}{formatTransactionMoney(tx)}
                                     </span>
                                 </button>
                             ))}

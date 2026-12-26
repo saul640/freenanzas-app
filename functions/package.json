@@ -8,13 +8,27 @@
   },
   "scripts": {
     "lint": "node --check index.js && node --check quickTransaction.js && node --check csvImports.js",
-    "test": "node --test test-quick-transaction.mjs test-csv-import.mjs"
+    "test": "node --test test-quick-transaction.mjs test-csv-import.mjs",
+    "test:mcp": "node --test mcp/*.test.js",
+    "lint:mcp": "node --check mcp/oauth.js && node --check mcp/store.js && node --check mcp/tools.js && node --check mcp/repository.js && node --check mcp/app.js && node --check mcp/index.js && node --check mcp/accounting-domain.js && node --check mcp/accounting-repository.js && node --check mcp/accounting-tools.js"
   },
   "dependencies": {
+    "@modelcontextprotocol/node": "2.1.2",
+    "@modelcontextprotocol/server": "2.4.0",
+    "express": "^5.3.0",
     "firebase-admin": "^13.10.0",
-    "firebase-functions": "^7.2.5"
+    "firebase-functions": "^7.2.5",
+    "zod": "^4.6.7"
   },
   "overrides": {
-    "uuid": "11.1.1"
+    "google-gax": {
+      "uuid": "^11.1.1"
+    },
+    "teeny-request": {
+      "uuid": "^11.1.1"
+    }
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/sdk": "1.32.2"
   }
 }

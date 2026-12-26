@@ -1,3 +1,4 @@
+import { formatTransactionMoney } from '../utils/accounting';
 import React, { useMemo } from 'react';
 import { formatMoney } from '../utils/format';
 import { sumTransactionAmounts } from '../utils/transactionTotals';
@@ -113,7 +114,7 @@ export default function CategoryDetailModal({ isOpen, onClose, categoryName, tra
                                             </div>
                                         </div>
                                         <span className="font-bold text-sm text-gray-800 shrink-0 ml-3">
-                                            RD$ {formatMoney(tx.amount)}
+                                            {formatTransactionMoney({ amount: tx.amount, currency: tx.currency })}
                                         </span>
                                     </div>
                                 ))}

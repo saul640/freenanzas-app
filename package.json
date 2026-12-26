@@ -5,13 +5,14 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "vite build && node scripts/copy-public-assets.mjs",
+    "build": "vite build && node scripts/copy-public-assets.mjs && npm run build:mcp && node scripts/copy-mcp-assets.mjs",
     "guide:pdf": "python3 scripts/generate-guide-pdf.py",
     "test:guide": "node --test scripts/test-user-guide.mjs",
     "lint": "eslint .",
-    "test": "vitest run --exclude src/utils/monthlyBudget.test.js && node --test src/utils/monthlyBudget.test.js",
+    "test": "vitest run src --exclude src/utils/monthlyBudget.test.js --exclude src/utils/accounting.test.js && node --test src/utils/monthlyBudget.test.js src/utils/accounting.test.js",
     "preview": "vite preview",
-    "verify:payments": "node scripts/verify-paypal-production-config.mjs"
+    "verify:payments": "node scripts/verify-paypal-production-config.mjs",
+    "build:mcp": "vite build --config vite.mcp.config.js"
   },
   "dependencies": {
     "@google/generative-ai": "^0.24.1",

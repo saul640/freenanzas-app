@@ -1,5 +1,6 @@
 import React from 'react';
-import { formatMoney, getCategoryIcon, getCategoryColor } from '../utils/format';
+import { formatTransactionMoney, getTransactionSign, getOperationLabel, isLedgerTransaction, getOperationType, getAccountingEffect, formatMinorMoney } from '../utils/accounting';
+import { getCategoryIcon, getCategoryColor } from '../utils/format';
 
 /** Reusable row for transaction detail display */
 const DetailRow = ({ icon, label, value, valueClass = '' }) => {
@@ -24,22 +25,31 @@ export default function TransactionDetailModal({ transaction, creditCards, onClo
     if (!transaction) return null;
 
     const tx = transaction;
-    const isExpense = tx.type === 'expense';
+    const isExpense = getOperationType(tx) === 'expense';
+    const effect = getAccountingEffect(tx);
+    const canEdit = onEdit && !isLedgerTransaction(tx) && tx.currency === 'DOP';
 
     // Resolve payment method label
     let paymentMethod = 'Efectivo';
-    if (tx.metodoPago === 'tarjeta' && tx.tarjetaCreditoId) {
-        const card = creditCards?.find(c => c.id === tx.tarjetaCreditoId);
+    if ((tx.paymentMethod === 'card' || tx.metodoPago === 'tarjeta') && (tx.cardId || tx.tarjetaCreditoId)) {
+        const card = creditCards?.find(c => c.id === (tx.cardId || tx.tarjetaCreditoId));
         paymentMethod = card ? `💳 ${card.name}` : '💳 Tarjeta de Crédito';
-    } else if (tx.metodoPago === 'transferencia') {
+    } else if (tx.paymentMethod === 'transfer' || tx.metodoPago === 'transferencia') {
         paymentMethod = '🏦 Transferencia';
+    } else if (tx.paymentMethod === 'card') {
+        paymentMethod = '💳 Tarjeta de Crédito';
     } else if (tx.metodoPago) {
         paymentMethod = tx.metodoPago;
     }
 
     // Resolve status
-    const rawStatus = tx.estado || tx.status || (isExpense ? 'pagado' : 'recibido');
+    const rawStatus = (isLedgerTransaction(tx) ? tx.status : tx.estado || tx.status) || (isExpense ? 'pagado' : 'recibido');
     const statusMap = {
+        pending: { label: 'Pendiente', color: 'bg-amber-100 text-amber-700' },
+        authorized: { label: 'Autorizado', color: 'bg-blue-100 text-blue-700' },
+        settled: { label: 'Liquidado', color: 'bg-emerald-100 text-emerald-700' },
+        reversed: { label: 'Revertido', color: 'bg-gray-100 text-gray-600' },
+        voided: { label: 'Anulado', color: 'bg-gray-100 text-gray-600' },
         pagado: { label: 'Pagado', color: 'bg-emerald-100 text-emerald-700' },
         pendiente: { label: 'Pendiente', color: 'bg-amber-100 text-amber-700' },
         parcial: { label: 'Pago Parcial', color: 'bg-blue-100 text-blue-700' },
@@ -100,14 +110,14 @@ export default function TransactionDetailModal({ transaction, creditCards, onClo
                     {/* Amount Card */}
                     <div className={`rounded-2xl p-5 mb-5 ${isExpense ? 'bg-red-50' : 'bg-emerald-50'}`}>
                         <p className="text-[11px] font-bold text-gray-500 uppercase tracking-wider mb-1">
-                            {isExpense ? 'Gasto' : 'Ingreso'}
+                            {getOperationLabel(tx)}
                         </p>
                         <p className={`text-3xl font-extrabold ${isExpense ? 'text-red-600' : 'text-emerald-600'}`}>
-                            {isExpense ? '- ' : '+ '}RD$ {formatMoney(tx.amount)}
+                            {getTransactionSign(tx)}{formatTransactionMoney(tx)}
                         </p>
                         {tx.pagos_abonados > 0 && (
                             <p className="text-xs font-semibold text-blue-600 mt-1">
-                                Abonado: RD$ {formatMoney(tx.pagos_abonados)}
+                                Abonado: {formatTransactionMoney({ amount: tx.pagos_abonados, currency: tx.currency })}
                             </p>
                         )}
                     </div>
@@ -122,6 +132,8 @@ export default function TransactionDetailModal({ transaction, creditCards, onClo
 
                     {/* Detail Rows */}
                     <div className="bg-gray-50 rounded-2xl px-4 divide-y divide-gray-100">
+                        {isLedgerTransaction(tx) && effect && <DetailRow icon="payments" label="Efecto contabilizado en ingresos" value={formatMinorMoney(effect.incomeMinor, effect.scale, effect.currency)} />}
+                        {isLedgerTransaction(tx) && effect && <DetailRow icon="payments" label="Efecto contabilizado en gastos" value={formatMinorMoney(effect.expenseMinor, effect.scale, effect.currency)} />}
                         <DetailRow icon="calendar_today" label="Fecha y Hora" value={fullDate} />
                         <DetailRow icon="payments" label="Método de Pago" value={paymentMethod} />
                         <DetailRow icon="storefront" label="Comercio" value={tx.merchant} />
@@ -135,7 +147,7 @@ export default function TransactionDetailModal({ transaction, creditCards, onClo
 
                 {/* Sticky Action Buttons — always visible */}
                 <div className="shrink-0 px-6 pt-3 pb-6 flex gap-3" style={{ paddingBottom: 'calc(env(safe-area-inset-bottom, 24px) + 8px)' }}>
-                    {onEdit && (
+                    {canEdit && (
                         <button
                             onClick={() => onEdit(tx)}
                             className="flex-1 py-3.5 rounded-2xl font-bold text-white bg-primary hover:bg-primary/90 transition-colors active:scale-[0.98] flex items-center justify-center gap-2"
@@ -146,7 +158,7 @@ export default function TransactionDetailModal({ transaction, creditCards, onClo
                     )}
                     <button
                         onClick={onClose}
-                        className={`${onEdit ? 'flex-1' : 'w-full'} py-3.5 rounded-2xl font-bold text-gray-600 bg-gray-100 hover:bg-gray-200 transition-colors active:scale-[0.98]`}
+                        className={`${canEdit ? 'flex-1' : 'w-full'} py-3.5 rounded-2xl font-bold text-gray-600 bg-gray-100 hover:bg-gray-200 transition-colors active:scale-[0.98]`}
                     >
                         Cerrar
                     </button>

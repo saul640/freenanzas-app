@@ -808,3 +808,5 @@ export const restoreCsvImportBatch = onCall(
         }
     },
 );
+
+export { mcpGateway } from './mcp/index.js';

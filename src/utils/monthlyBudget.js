@@ -1,4 +1,5 @@
 import { getTransactionCalendarParts } from './date.js';
+import { projectPostedTransactions } from './accounting.js';
 
 const toAmount = (value) => {
     const amount = Number(value);
@@ -14,15 +15,9 @@ export const getTransactionMonthKey = (transaction) => {
     return parts ? `${parts.year}-${String(parts.month + 1).padStart(2, '0')}` : null;
 };
 
-export const getMonthlyExpenseTransactions = (transactions, monthKey) => (
-    transactions.filter((transaction) => (
-        transaction.type === 'expense'
-        && transaction.estado !== 'pendiente'
-        && transaction.status !== 'pendiente'
-        && (!transaction.currency || transaction.currency === 'DOP')
-        && getTransactionMonthKey(transaction) === monthKey
-    ))
-);
+const getMonthlyEffectTransactions = (transactions, monthKey, type, currency) => projectPostedTransactions(transactions, currency).filter(tx => tx.type === type && getTransactionMonthKey(tx) === monthKey);
+export const getMonthlyExpenseTransactions = (transactions, monthKey, currency = 'DOP') => getMonthlyEffectTransactions(transactions, monthKey, 'expense', currency);
+export const getMonthlyIncomeTransactions = (transactions, monthKey, currency = 'DOP') => getMonthlyEffectTransactions(transactions, monthKey, 'income', currency);
 
 export const getRecurringBudgetOverview = (recurring, monthKey) => {
     const items = recurring

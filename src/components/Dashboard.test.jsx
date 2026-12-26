@@ -6,6 +6,7 @@ import Dashboard from './Dashboard';
 
 const navigate = vi.fn();
 
+let extraTransactionDocs = [];
 const transactionDocs = [
     {
         id: 'income-1',
@@ -71,7 +72,7 @@ vi.mock('firebase/firestore', () => ({
     orderBy: () => ({}),
     where: () => ({}),
     onSnapshot: (reference, onData) => {
-        if (reference.path === 'transactions') onData({ docs: transactionDocs });
+        if (reference.path === 'transactions') onData({ docs: [...transactionDocs, ...extraTransactionDocs] });
         else onData({ docs: [] });
         return vi.fn();
     },
@@ -82,7 +83,7 @@ vi.mock('./PaywallModal', () => ({ default: () => null }));
 vi.mock('./TransactionDetailModal', () => ({ default: () => null }));
 
 describe('Dashboard', () => {
-    beforeEach(() => navigate.mockClear());
+    beforeEach(() => { navigate.mockClear(); extraTransactionDocs = []; });
     afterEach(cleanup);
 
     it('muestra movimientos y ofrece el acceso al registro rápido', async () => {
@@ -94,6 +95,28 @@ describe('Dashboard', () => {
         expect(screen.getByText('Movimientos Recientes')).toBeTruthy();
         fireEvent.click(screen.getByRole('button', { name: /Registrar movimiento/ }));
         expect(navigate).toHaveBeenCalledWith('/add');
+    });
+
+
+    it('separa monedas y conserva los efectos exactos de compras, pagos y reversiones', () => {
+        const base = { schemaVersion: 2, currency: 'DOP', moneyScale: 2, status: 'settled', amountMinor: '1', category: 'Comida' };
+        const records = [
+            { ...base, type: 'income', amountMinor: '101' },
+            { ...base, type: 'expense' },
+            { ...base, type: 'expense', amountMinor: '100000', status: 'authorized' },
+            { ...base, type: 'transfer', amountMinor: '50000' },
+            { type: 'expense', currency: 'DOP', amount: 50, paymentSourceType: 'credit_card' },
+            { ...base, type: 'expense', status: 'reversed', accountingEffect: { incomeMinor: '0', expenseMinor: '10' } },
+            { ...base, type: 'reversal', accountingEffect: { incomeMinor: '0', expenseMinor: '-10' } },
+            { ...base, type: 'expense', currency: 'USD', amountMinor: '255' },
+        ];
+        extraTransactionDocs = records.map((record, index) => ({ id: `ledger-${index}`, data: () => record }));
+        render(<Dashboard />);
+        expect(screen.getAllByText('DOP 1.00').length).toBeGreaterThan(0);
+        expect(screen.getAllByText('DOP 0.01').length).toBeGreaterThan(0);
+        fireEvent.change(screen.getByLabelText('Moneda del resumen'), { target: { value: 'USD' } });
+        expect(screen.getAllByText('USD -2.55').length).toBeGreaterThan(0);
+        expect(screen.getByRole('option', { name: 'Moneda sin registrar' })).toBeTruthy();
     });
 
     it('ofrece la importación CSV desde el inicio', () => {

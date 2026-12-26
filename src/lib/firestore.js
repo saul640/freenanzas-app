@@ -59,6 +59,7 @@ export const addTransaction = async ({ userId, type, amount, categoryId }) => {
     userId,
     type,
     amount,
+    currency: 'DOP',
     categoryId,
     categoryLabel: category?.label ?? 'Sin categoria',
     date: now.toISOString().slice(0, 10),
@@ -73,23 +74,28 @@ export const subscribeTransactions = (userId, onData, onError, limitCount = 20) 
   const q = query(
     transactionsRef,
     where('userId', '==', userId),
-    orderBy('timestamp', 'desc'),
-    limit(limitCount),
+    // Complete reports include legacy rows that have no timestamp field.
+    ...(limitCount == null ? [] : [orderBy('timestamp', 'desc'), limit(limitCount)]),
   )
 
   return onSnapshot(
     q,
+    { includeMetadataChanges: true },
     (snapshot) => {
       const data = snapshot.docs.map((docSnapshot) => {
         const docData = docSnapshot.data()
         return {
-          id: docSnapshot.id,
           ...docData,
+          id: docSnapshot.id,
           createdAt: docData.timestamp?.toDate?.() ?? null,
         }
       })
+      if (limitCount == null) {
+        const sortTime = tx => tx.date ? Date.parse(`${tx.date}T12:00:00`) || 0 : tx.createdAt?.getTime?.() || 0
+        data.sort((a, b) => sortTime(b) - sortTime(a) || String(a.id).localeCompare(String(b.id)))
+      }
       const lastVisible = snapshot.docs[snapshot.docs.length - 1] || null
-      onData(data, lastVisible, snapshot.docs.length < limitCount)
+      onData(data, lastVisible, limitCount == null || snapshot.docs.length < limitCount, { fromCache: snapshot.metadata?.fromCache ?? false, hasPendingWrites: snapshot.metadata?.hasPendingWrites ?? false })
     },
     onError,
   )
@@ -113,8 +119,8 @@ export const fetchMoreTransactions = async (userId, lastDoc, limitCount = 20) =>
   const data = snapshot.docs.map((docSnapshot) => {
     const docData = docSnapshot.data()
     return {
-      id: docSnapshot.id,
       ...docData,
+      id: docSnapshot.id,
       createdAt: docData.timestamp?.toDate?.() ?? null,
     }
   })

@@ -1,3 +1,4 @@
+import { projectPostedTransactions } from '../utils/accounting';
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../hooks/useAuth';
@@ -60,7 +61,7 @@ export default function Analytics() {
         const q = query(collection(db, 'transactions'), where('userId', '==', currentUser.uid));
         const unsubscribe = onSnapshot(q, (snapshot) => {
             const txs = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
-            setAllTransactions(txs);
+            setAllTransactions(projectPostedTransactions(txs));
         });
         return unsubscribe;
     }, [currentUser]);
@@ -357,6 +358,7 @@ export default function Analytics() {
                 iconData={selectedIconData}
             />
 
+            <p className="mx-6 my-4 text-xs text-gray-500">Resumen en DOP de movimientos contabilizados. Otras monedas y registros sin moneda se consultan por separado en Movimientos.</p>
             <BottomNav />
         </div>
     );

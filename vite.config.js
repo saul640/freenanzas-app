@@ -40,6 +40,7 @@ export default defineConfig(({ command }) => ({
           clientsClaim: true,
           skipWaiting: true,
           navigateFallback: '/index.html',
+          navigateFallbackDenylist: [/^\/mcp(?:\/|$)/, /^\/mcp-ui(?:\/|$)/, /^\/oauth(?:\/|$)/, /^\/\.well-known(?:\/|$)/, /^\/accounting-compatibility\.json$/],
           maximumFileSizeToCacheInBytes: 3 * 1024 * 1024,
         },
       }),

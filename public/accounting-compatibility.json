@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 2,
+  "accountingEffectsVersion": 1,
+  "baseCommit": "a238c8a7b6467ed93e9d2d25a033d9b21efa0b19",
+  "currencies": "explicit-no-fx",
+  "statuses": [
+    "settled",
+    "reversed"
+  ],
+  "neutralTypes": [
+    "transfer",
+    "withdrawal",
+    "card_payment"
+  ],
+  "reversal": "immutable-original-plus-negative-reversal"
+}

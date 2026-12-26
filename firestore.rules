@@ -87,6 +87,14 @@ service cloud.firestore {
         || request.resource.data[field] is timestamp;
     }
 
+    // Accounting v2 records/history are written only through the versioned gateway.
+    function isClientLegacyTransaction() {
+      return !request.resource.data.keys().hasAny(['schemaVersion','operationType','amountMinor','amountDecimal','accountingEffect','balanceEffects','sourceRow']);
+    }
+    function isExistingLedgerTransaction() {
+      return 'schemaVersion' in resource.data && resource.data.schemaVersion == 2;
+    }
+
     function isValidTransactionOwner() {
       return request.auth != null
         && request.resource.data.userId == request.auth.uid;
@@ -150,6 +158,11 @@ service cloud.firestore {
         allow create, update: if isValidCustomCategory(userId);
       }
 
+      match /accounts/{accountId} {
+        allow read: if isSignedInOwner(userId);
+        allow write: if false;
+      }
+
       match /creditCards/{cardId} {
         allow read, write: if isSignedInOwner(userId);
       }
@@ -180,11 +193,14 @@ service cloud.firestore {
     match /transactions/{transactionId} {
       allow create: if request.auth != null
         && isValidTransactionOwner()
+        && isClientLegacyTransaction()
         && isValidTransactionData();
-      allow read, delete: if request.auth != null
-        && resource.data.userId == request.auth.uid;
+      allow read: if request.auth != null && resource.data.userId == request.auth.uid;
+      allow delete: if request.auth != null && resource.data.userId == request.auth.uid && !isExistingLedgerTransaction();
       allow update: if request.auth != null
         && resource.data.userId == request.auth.uid
+        && !isExistingLedgerTransaction()
+        && isClientLegacyTransaction()
         && (!('userId' in request.resource.data) || request.resource.data.userId == request.auth.uid)
         && isValidTransactionData();
     }

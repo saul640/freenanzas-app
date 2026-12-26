@@ -7,8 +7,8 @@ import { useLoans } from '../hooks/useLoans';
 import { calcAhorroRecomendado } from '../lib/gemini';
 import {
     getMonthlyExpenseTransactions,
+    getMonthlyIncomeTransactions,
     getRecurringBudgetOverview,
-    getTransactionMonthKey,
 } from '../utils/monthlyBudget';
 import BottomNav from './BottomNav';
 import PaywallModal from './PaywallModal';
@@ -104,14 +104,8 @@ export default function MonthlyBudget() {
         });
     }, [currentUser, appId]);
 
-    const monthlyIncome = useMemo(() => {
-        const now = new Date();
-        return allTx.filter(tx => {
-            if (tx.type !== 'income') return false;
-            const d = tx.date ? new Date(`${tx.date}T12:00:00`) : tx.timestamp?.toDate ? tx.timestamp.toDate() : null;
-            return d && d.getMonth() === now.getMonth() && d.getFullYear() === now.getFullYear();
-        }).reduce((s, t) => s + (t.amount || 0), 0);
-    }, [allTx]);
+    const monthlyIncomeTransactions = useMemo(() => getMonthlyIncomeTransactions(allTx, monthKey), [allTx, monthKey]);
+    const monthlyIncome = useMemo(() => sumTransactionAmounts(monthlyIncomeTransactions), [monthlyIncomeTransactions]);
 
     const [recurring, setRecurring] = useState([]);
     useEffect(() => {
@@ -158,12 +152,7 @@ export default function MonthlyBudget() {
         [automaticPayments],
     );
     const automaticPaymentsUSD = useMemo(
-        () => allTx.filter((transaction) => (
-            transaction.type === 'expense'
-            && transaction.automaticPayment
-            && transaction.currency === 'USD'
-            && getTransactionMonthKey(transaction) === monthKey
-        )),
+        () => getMonthlyExpenseTransactions(allTx, monthKey, 'USD').filter(transaction => transaction.automaticPayment),
         [allTx, monthKey],
     );
     const totalAutomaticPaymentsUSD = useMemo(
@@ -240,11 +229,7 @@ export default function MonthlyBudget() {
         let finalY = 35;
 
         // Block 1: Ingresos
-        const currentMonthIncomeTxs = allTx.filter(tx => {
-            if (tx.type !== 'income') return false;
-            const d = tx.date ? new Date(`${tx.date}T12:00:00`) : tx.timestamp?.toDate ? tx.timestamp.toDate() : null;
-            return d && d.getMonth() === now.getMonth() && d.getFullYear() === now.getFullYear();
-        });
+        const currentMonthIncomeTxs = monthlyIncomeTransactions;
 
         doc.autoTable({
             startY: finalY,
@@ -639,6 +624,7 @@ export default function MonthlyBudget() {
             )}
 
             <PaywallModal isOpen={showPaywall} onClose={() => setShowPaywall(false)} />
+            <p className="mx-6 my-4 text-xs text-gray-500">Resumen en DOP de movimientos contabilizados. Otras monedas y registros sin moneda se consultan por separado en Movimientos.</p>
             <BottomNav />
         </div>
     );

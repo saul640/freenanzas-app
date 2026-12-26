@@ -1,3 +1,5 @@
+import { getTransactionAmountMinor } from '../utils/transactionTotals';
+import { projectPostedTransactions, isLedgerTransaction } from '../utils/accounting';
 import React, { useState, useEffect, useMemo } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { collection, addDoc, doc, getDoc, onSnapshot, query, where, serverTimestamp, updateDoc } from 'firebase/firestore';
@@ -134,6 +136,11 @@ export default function AddTransaction() {
                 const docSnap = await getDoc(docRef);
                 if (docSnap.exists() && docSnap.data().userId === currentUser.uid) {
                     const data = { id: docSnap.id, ...docSnap.data() };
+                    if (isLedgerTransaction(data) || data.currency !== 'DOP') {
+                        setError('Este formulario solo edita movimientos históricos con moneda DOP confirmada. Los movimientos contables se corrigen desde Freenanzas conectado.');
+                        setEditingRecord(null);
+                        return;
+                    }
                     setEditingRecord(data);
                     // Pre-populate form fields
                     setType(data.type || 'expense');
@@ -317,25 +324,24 @@ export default function AddTransaction() {
         });
     }, [currentUser]);
 
-    const SAVINGS_CATS_AT = ['ahorro', 'ahorro e inversión'];
     const { budgetSpent, monthlyIncome, categorySpending } = useMemo(() => {
         const now = new Date();
         let spent = 0, income = 0;
         const catMap = {};
-        transactions.forEach(tx => {
-            const d = tx.timestamp?.toDate ? tx.timestamp.toDate() : tx.date ? new Date(tx.date) : null;
+        projectPostedTransactions(transactions).forEach(tx => {
+            const d = tx.date ? new Date(`${tx.date}T12:00:00`) : tx.timestamp?.toDate ? tx.timestamp.toDate() : null;
             if (!d || d.getMonth() !== now.getMonth() || d.getFullYear() !== now.getFullYear()) return;
-            if (tx.type === 'income') income += tx.amount;
-            else {
+            if (tx.type === 'income') income += getTransactionAmountMinor(tx);
+            else if (tx.type === 'expense') {
                 const catLower = (tx.category || '').toLowerCase();
-                if (SAVINGS_CATS_AT.includes(catLower)) return; // excluir ahorros del gasto
-                spent += tx.amount;
+                if (['ahorro', 'ahorro e inversión'].includes(catLower)) return; // excluir ahorros del gasto
+                spent += getTransactionAmountMinor(tx);
                 const c = tx.category || 'Otros';
                 if (!catMap[c]) catMap[c] = { name: c, amount: 0 };
-                catMap[c].amount += tx.amount;
+                catMap[c].amount += getTransactionAmountMinor(tx);
             }
         });
-        return { budgetSpent: spent, monthlyIncome: income, categorySpending: Object.values(catMap) };
+        return { budgetSpent: spent / 100, monthlyIncome: income / 100, categorySpending: Object.values(catMap).map(item => ({ ...item, amount: item.amount / 100 })) };
     }, [transactions]);
 
     const totalCardDebt = useMemo(() => creditCards.reduce((s, c) => s + getCardBalanceDOP(c), 0), [creditCards]);
@@ -482,7 +488,7 @@ export default function AddTransaction() {
 
     // ─── Update handler (edit mode) with exponential backoff ───
     const handleUpdate = async () => {
-        if (!editingRecord?.id || !db || !currentUser) return;
+        if (!editingRecord?.id || !db || !currentUser || isLedgerTransaction(editingRecord)) return;
         const parsedAmount = parseFloat(amount);
 
         const updatedData = {
@@ -530,6 +536,8 @@ export default function AddTransaction() {
                         userId: currentUser.uid,
                         type,
                         amount: parsedAmount,
+                        amountMinor: Math.round(parsedAmount * 100),
+                        currency: 'DOP',
                         category,
                         date,
                         note: note.trim(),
@@ -592,6 +600,7 @@ export default function AddTransaction() {
             return;
         }
 
+        if (txId && !editingRecord) { setError('Este movimiento no admite edición desde este formulario.'); return; }
         if (isFromScan && !forceSave && !isEditMode) {
             setLoading(true);
             try {

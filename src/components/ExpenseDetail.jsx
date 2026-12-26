@@ -2,17 +2,17 @@ import React, { useState, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../hooks/useAuth';
 import { useTransactions } from '../hooks/useTransactions';
-import { formatMoney, getCategoryIcon, getCategoryColor } from '../utils/format';
+import { getCategoryIcon, getCategoryColor } from '../utils/format';
 import { exportExpensesToPdf } from '../utils/exportPdf';
 import { exportExpensesToExcel } from '../utils/exportExcel';
 import BottomNav from './BottomNav';
 import PaywallModal from './PaywallModal';
-import { sumTransactionAmounts } from '../utils/transactionTotals';
+import { summarizeTransactions, formatMinorMoney, formatTransactionMoney, getTransactionSign, getAccountingEffect, getOperationLabel } from '../utils/accounting';
 
 export default function ExpenseDetail() {
     const navigate = useNavigate();
     const { currentUser, isProUser: isPro } = useAuth();
-    const { transactions, loading } = useTransactions(currentUser?.uid);
+    const { transactions, loading, loadingMore, error, complete, fromCache, refresh } = useTransactions(currentUser?.uid, { all: true });
     const [showPaywall, setShowPaywall] = useState(false);
 
     // ─── Filters ───
@@ -20,13 +20,14 @@ export default function ExpenseDetail() {
     const [dateFrom, setDateFrom] = useState('');
     const [dateTo, setDateTo] = useState('');
     const [showFilters, setShowFilters] = useState(false);
+    const [currency, setCurrency] = useState('DOP');
 
     // ─── Filtered transactions ───
     const filtered = useMemo(() => {
         return transactions.filter((tx) => {
-            if (!['expense', 'income'].includes(tx.type)) return false;
+
             // Type filter
-            if (typeFilter !== 'all' && tx.type !== typeFilter) return false;
+            if (typeFilter !== 'all' && !(getAccountingEffect(tx)?.[`${typeFilter}Minor`])) return false;
 
             // Date filter
             const txDate = tx.date || (tx.timestamp?.toDate ? tx.timestamp.toDate().toISOString().slice(0, 10) : null);
@@ -38,15 +39,13 @@ export default function ExpenseDetail() {
     }, [transactions, typeFilter, dateFrom, dateTo]);
 
     // ─── Summary ───
-    const summary = useMemo(() => {
-        const expense = sumTransactionAmounts(filtered.filter((tx) => tx.type === 'expense'));
-        const income = sumTransactionAmounts(filtered.filter((tx) => tx.type === 'income'));
-        return { expense, income, balance: income - expense };
-    }, [filtered]);
+    const summaries = useMemo(() => summarizeTransactions(filtered), [filtered]);
+    const summary = summaries.find(item => (item.currency || 'UNKNOWN') === currency) || summaries[0] || { currency: 'DOP', scale: 2, incomeMinor: '0', expenseMinor: '0', availableMinor: '0' };
+    const summaryMoney = key => formatMinorMoney(summary[`${key}Minor`], summary.scale, summary.currency);
 
     // ─── Export handlers ───
     const handleExportPdf = () => {
-        if (filtered.length === 0) return;
+        if (!complete || filtered.length === 0) return;
         if (!isPro) {
             setShowPaywall(true);
             return;
@@ -55,7 +54,7 @@ export default function ExpenseDetail() {
     };
 
     const handleExportExcel = () => {
-        if (filtered.length === 0) return;
+        if (!complete || filtered.length === 0) return;
         if (!isPro) {
             setShowPaywall(true);
             return;
@@ -104,7 +103,7 @@ export default function ExpenseDetail() {
                 <div className="bg-white rounded-2xl p-3 shadow-lg border border-gray-100 flex items-center gap-2">
                     <button
                         onClick={handleExportPdf}
-                        disabled={filtered.length === 0}
+                        disabled={!complete || filtered.length === 0}
                         className="flex-1 flex items-center justify-center gap-1.5 py-2.5 rounded-xl bg-red-50 text-red-600 font-semibold text-xs transition-all active:scale-95 disabled:opacity-40 disabled:pointer-events-none"
                     >
                         <span className="material-symbols-rounded text-base">picture_as_pdf</span>
@@ -112,7 +111,7 @@ export default function ExpenseDetail() {
                     </button>
                     <button
                         onClick={handleExportExcel}
-                        disabled={filtered.length === 0}
+                        disabled={!complete || filtered.length === 0}
                         className="flex-1 flex items-center justify-center gap-1.5 py-2.5 rounded-xl bg-green-50 text-green-700 font-semibold text-xs transition-all active:scale-95 disabled:opacity-40 disabled:pointer-events-none"
                     >
                         <span className="material-symbols-rounded text-base">table_chart</span>
@@ -190,24 +189,37 @@ export default function ExpenseDetail() {
                 </div>
             )}
 
+            {!complete && (
+                <div role="status" className="mx-6 mt-4 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950">
+                    {error ? 'No se pudo verificar el historial completo. Los totales y las exportaciones están desactivados.' : loading || loadingMore ? 'Cargando el historial completo antes de calcular y exportar…' : fromCache ? 'Historial en caché. Esperando conexión para verificar todos los movimientos antes de calcular y exportar.' : 'Verificando que todos los movimientos estén guardados antes de calcular y exportar.'}
+                    {error && <button type="button" onClick={refresh} className="ml-2 font-bold underline">Reintentar</button>}
+                </div>
+            )}
+            {complete && <>
+            <label className="px-6 mt-4 flex items-center gap-3 text-sm">Resumen por moneda
+                <select aria-label="Moneda del reporte" value={summary.currency || 'UNKNOWN'} onChange={event => setCurrency(event.target.value)} className="rounded-xl border-gray-200 p-2">
+                    {summaries.map(item => <option key={item.currency || 'UNKNOWN'} value={item.currency || 'UNKNOWN'}>{item.currency || 'Moneda sin registrar'}</option>)}
+                </select>
+            </label>
             {/* Summary Cards */}
             <div className="px-6 mt-4 grid grid-cols-3 gap-2">
                 <div className="bg-white rounded-2xl p-3 shadow-sm border border-gray-100 text-center">
                     <p className="text-[10px] font-semibold text-gray-400 uppercase tracking-wider">Ingresos</p>
-                    <p className="text-sm font-bold text-primary mt-1">RD$ {formatMoney(summary.income)}</p>
+                    <p className="text-sm font-bold text-primary mt-1">{summaryMoney('income')}</p>
                 </div>
                 <div className="bg-white rounded-2xl p-3 shadow-sm border border-gray-100 text-center">
                     <p className="text-[10px] font-semibold text-gray-400 uppercase tracking-wider">Gastos</p>
-                    <p className="text-sm font-bold text-red-500 mt-1">RD$ {formatMoney(summary.expense)}</p>
+                    <p className="text-sm font-bold text-red-500 mt-1">{summaryMoney('expense')}</p>
                 </div>
                 <div className="bg-white rounded-2xl p-3 shadow-sm border border-gray-100 text-center">
                     <p className="text-[10px] font-semibold text-gray-400 uppercase tracking-wider">Balance</p>
-                    <p className={`text-sm font-bold mt-1 ${summary.balance >= 0 ? 'text-primary-dark' : 'text-red-500'}`}>
-                        RD$ {formatMoney(summary.balance)}
+                    <p className={`text-sm font-bold mt-1 ${BigInt(summary.availableMinor) >= 0n ? 'text-primary-dark' : 'text-red-500'}`}>
+                        {summaryMoney('available')}
                     </p>
                 </div>
             </div>
 
+            </>}
             {/* Results count */}
             <div className="px-6 mt-4 flex items-center justify-between">
                 <p className="text-xs text-gray-400 font-medium">
@@ -247,7 +259,7 @@ export default function ExpenseDetail() {
                                     <div className="min-w-0 flex-1">
                                         <p className="font-semibold text-sm truncate">{tx.note || tx.category || 'Sin categoría'}</p>
                                         <p className="text-[11px] text-gray-400 mt-0.5 flex items-center gap-1.5">
-                                            <span>{formatTxDate(tx)}</span>
+                                            <span>{formatTxDate(tx)} · {getOperationLabel(tx)}{tx.schemaVersion === 2 ? ` · ${tx.status}` : ''}</span>
                                             {tx.merchant && (
                                                 <>
                                                     <span className="w-1 h-1 rounded-full bg-gray-300"></span>
@@ -258,7 +270,7 @@ export default function ExpenseDetail() {
                                     </div>
                                 </div>
                                 <span className={`font-bold text-sm shrink-0 ml-2 ${tx.type === 'expense' ? 'text-gray-800' : 'text-primary'}`}>
-                                    {tx.type === 'expense' ? '- ' : '+ '}RD$ {formatMoney(tx.amount)}
+                                    {getTransactionSign(tx)}{formatTransactionMoney(tx)}
                                 </span>
                             </div>
                         ))}
