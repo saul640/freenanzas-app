@@ -134,7 +134,7 @@ const assertActiveSubscription = (subscription) => {
 
 const activateUserSubscription = async ({ userId, subscription, eventId }) =>
     persistSubscription(getFirestore(), { userId, subscription, eventId, activate: true, updates: {
-        isPro: true, planType: planFor(subscription), cancelAtPeriodEnd: false,
+        isPro: true, cancelAtPeriodEnd: false,
         subscriptionStartDate: subscription.start_time
             ? Timestamp.fromDate(new Date(subscription.start_time)) : FieldValue.serverTimestamp(),
     } });
@@ -200,7 +200,7 @@ const saveBillingReceipt = async ({ userId, subscription, event }) => {
         providerPaymentId: paymentId,
         paypalSubscriptionId: subscription.id,
         paypalStatus: resource.state || resource.status || null,
-        planType: parseCustomId(subscription.custom_id).planType || null,
+        planType: user.planType || parseCustomId(subscription.custom_id).planType || null,
         amount,
         currency,
         paidAt: getPaypalTimestamp(resource.create_time || resource.update_time || event.create_time),
@@ -427,8 +427,10 @@ export const syncPayPalSubscription = onCall(
 
         const subscription = await getSubscription(subscriptionId);
         const { userId } = assertSubscriptionBelongsToUser(subscription, request.auth.uid);
-        const planType = planFor(subscription);
-
+        if (subscription.id !== subscriptionId) throw new HttpsError('failed-precondition', 'La suscripción no coincide.');
+        const planType = planFor(subscription, process.env, subscriptionId);
+        if (request.data.expectedPlan && request.data.expectedPlan !== planType)
+            throw new HttpsError('failed-precondition', 'PayPal todavía no confirma el ciclo elegido.');
         assertActiveSubscription(subscription);
 
         await activateUserSubscription({
@@ -503,7 +505,7 @@ async function switchRenewal(uid, id, active) {
     const validate = () => {
         if (subscription?.id !== id) throw new HttpsError('failed-precondition', 'La suscripción no coincide.');
         assertSubscriptionBelongsToUser(subscription, uid);
-        if (active) planFor(subscription);
+        if (active) planFor(subscription, process.env, id);
     };
     validate();
     if (subscription.status === desired) return subscription;
@@ -563,14 +565,7 @@ export const reactivatePayPalSubscription = onCall(
 
         const { subscriptionId } = request.data || {};
         const subscription = await switchRenewal(request.auth.uid, subscriptionId, true);
-        await setUserSubscriptionStatus({
-            userId: request.auth.uid,
-            subscription,
-            updates: {
-                isPro: true,
-                cancelAtPeriodEnd: false,
-            },
-        });
+        await activateUserSubscription({ userId: request.auth.uid, subscription });
 
         return { ok: true, status: subscription.status };
     },

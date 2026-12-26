@@ -35,7 +35,7 @@ const isPlaceholder = (value) => (
 
 const requireValue = (label, names, validator) => {
     const found = getEnv(...names);
-    if (isPlaceholder(found.value)) {
+    if (isPlaceholder(found.value.replace(/[?&]plan_id=/ig, '='))) {
         failures.push(`${label}: falta valor real (${names.join(' o ')}).`);
         return null;
     }
@@ -67,11 +67,19 @@ if ((env.PAYPAL_ENV || '').trim() !== 'live') {
 requireValue('PayPal Client ID frontend', ['VITE_PAYPAL_CLIENT_ID'], (value) => value.length >= 40);
 requireValue('Plan mensual PayPal', ['VITE_PAYPAL_PLAN_ID_MONTHLY', 'VITE_PAYPAL_PLAN_MONTHLY'], (value) => /^P-[A-Z0-9]+$/i.test(value));
 requireValue('Plan anual PayPal', ['VITE_PAYPAL_PLAN_ID_ANNUAL', 'VITE_PAYPAL_PLAN_ANNUAL'], (value) => /^P-[A-Z0-9]+$/i.test(value));
-requireValue('Fallback mensual PayPal', ['VITE_PAYPAL_FALLBACK_MONTHLY'], (value) => /^https:\/\/(www\.)?paypal\.com\//i.test(value));
-requireValue('Fallback anual PayPal', ['VITE_PAYPAL_FALLBACK_ANNUAL'], (value) => /^https:\/\/(www\.)?paypal\.com\//i.test(value));
-
 const monthly = getEnv('VITE_PAYPAL_PLAN_ID_MONTHLY', 'VITE_PAYPAL_PLAN_MONTHLY');
 const annual = getEnv('VITE_PAYPAL_PLAN_ID_ANNUAL', 'VITE_PAYPAL_PLAN_ANNUAL');
+for (const [cycle, plan] of [['MONTHLY', monthly], ['ANNUAL', annual]]) {
+    if (!env['VITE_PAYPAL_FALLBACK_' + cycle]) continue;
+    try {
+        const url = new URL(env['VITE_PAYPAL_FALLBACK_' + cycle]);
+        if (url.protocol !== 'https:' || !['paypal.com', 'www.paypal.com'].includes(url.hostname)
+            || url.pathname !== '/webapps/billing/subscriptions' || url.searchParams.get('plan_id') !== plan.value
+            || url.searchParams.getAll('plan_id').length !== 1 || url.username || url.password) {
+            failures.push('El enlace de PayPal no coincide con el plan ' + cycle);
+        }
+    } catch { failures.push('URL inválida para el plan ' + cycle); }
+}
 if (monthly.value && annual.value && monthly.value === annual.value) {
     failures.push('Los planes mensual y anual no pueden usar el mismo PayPal plan ID.');
 }

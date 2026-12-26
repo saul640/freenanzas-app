@@ -177,3 +177,23 @@ test('Verification checks the identity, ignores client-supplied IDs and reconcil
   assert.equal(api.calls.filter(x=>['cancel','activate','suspend'].includes(x)).length,0);
   globalThis.fetch=originalFetch;
 });
+
+test('Change plan keeps the provider subscription and verifies the selected plan again',async()=>{
+  const {uid,ref,call}=await user(),api=gateway(uid);
+  const request={subscriptionId:api.state.id};
+  api.state.plan_id='P-YEAR';
+  await assert.rejects(call('syncPayPalSubscription',request),code('failed-precondition'));
+  api.state.plan_id='P-MONTH';
+  await call('syncPayPalSubscription',request);
+  await assert.rejects(call('syncPayPalSubscription',{...request,expectedPlan:'annual'}),code('failed-precondition'));
+  api.state.plan_id='P-YEAR';
+  assert.equal((await call('syncPayPalSubscription',{...request,expectedPlan:'annual'})).planType,'annual');
+  const data=(await ref.get()).data();
+  assert.equal(data.planType,'annual');
+  assert.equal(data.paypalSubscriptionId,request.subscriptionId);
+  await ref.update({paypalStatus:'SUSPENDED',currentPeriodEnd:Timestamp.fromMillis(1)});
+  api.state.id='I-NEXT';
+  await assert.rejects(call('syncPayPalSubscription',{subscriptionId:'I-NEXT'}),code('already-exists'));
+  assert.equal((await ref.get()).get('paypalSubscriptionId'),request.subscriptionId);
+  globalThis.fetch=originalFetch;
+});

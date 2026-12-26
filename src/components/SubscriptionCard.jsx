@@ -123,7 +123,7 @@ export default function SubscriptionCard({ onOpenPaywall }) {
                 date: currentPeriodEnd || null,
                 showCancel: !!subscriptionId,
                 showUpgrade: false,
-                showChangePlan: !!subscriptionId,
+                showChangePlan: !!subscriptionId && userData?.paypalStatus === 'ACTIVE',
                 showReactivate: false,
             };
         }
@@ -131,14 +131,14 @@ export default function SubscriptionCard({ onOpenPaywall }) {
         // PRO but cancelled (grace period)
         if (isPro && cancelAtPeriodEnd) {
             return {
-                label: 'Plan PRO — Cancelado',
+                label: userData?.paypalStatus === 'PAYMENT_FAILED' ? 'Cobro pendiente de revisión' : 'Plan PRO con renovación pausada',
                 badge: 'cancelled',
                 dateLabel: 'Tu plan finaliza el',
                 date: currentPeriodEnd,
                 showCancel: false,
                 showUpgrade: false,
                 showChangePlan: false,
-                showReactivate: true,
+                showReactivate: userData?.paypalStatus === 'SUSPENDED',
             };
         }
 
@@ -156,6 +156,12 @@ export default function SubscriptionCard({ onOpenPaywall }) {
             };
         }
 
+        if (subscriptionId && !['CANCELLED','EXPIRED'].includes(userData?.paypalStatus)) {
+            const paused = userData?.paypalStatus === 'SUSPENDED';
+            return { label: paused ? 'Renovación pausada' : 'Revisa tu suscripción en PayPal',
+                badge: 'cancelled', showCancel: userData?.paypalStatus === 'ACTIVE',
+                showUpgrade: false, showReactivate: paused };
+        }
         // Free user (trial expired or never had one)
         return {
             label: 'Plan Gratuito',

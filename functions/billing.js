@@ -2,11 +2,14 @@ import { FieldValue, Timestamp } from 'firebase-admin/firestore';
 import { HttpsError } from 'firebase-functions/v2/https';
 
 export const terminal = status => ['CANCELLED', 'EXPIRED'].includes(status);
-export function planFor(subscription, env = process.env) {
+export function planFor(subscription, env = process.env, linkedId = null) {
   const id = subscription?.plan_id;
   const actual = id && id === env.PAYPAL_PLAN_MONTHLY ? 'monthly' : id && id === env.PAYPAL_PLAN_ANNUAL ? 'annual' : null;
   const selected = subscription?.custom_id?.split('|')[1];
-  if (!actual || (selected && actual !== selected)) throw new HttpsError('failed-precondition', 'El plan aprobado no corresponde a esta suscripción.');
+  // PayPal keeps custom_id when the owner revises the cycle. Trust that
+  // difference only for the same already-linked subscription and a known plan.
+  const linked = linkedId && linkedId === subscription.id;
+  if (!actual || (!linked && selected && actual !== selected)) throw new HttpsError('failed-precondition', 'El plan aprobado no corresponde a esta suscripción.');
   return actual;
 }
 
@@ -33,14 +36,15 @@ export async function persistSubscription(db, { userId, subscription, eventId, u
       throw new HttpsError('failed-precondition', 'Cuenta no disponible.');
     }
     if (previous.paypalSubscriptionId && previous.paypalSubscriptionId !== subscription.id) {
-      const canReplace = activate && (terminal(previous.paypalStatus) || (previous.paypalStatus === 'SUSPENDED' && (previous.currentPeriodEnd?.toMillis?.() || 0) <= Date.now()));
+      const canReplace = activate && terminal(previous.paypalStatus);
       if (!canReplace) {
         if (eventId) return false;
         throw new HttpsError('already-exists', 'Ya hay otra suscripción vinculada. Comprueba el estado en PayPal.');
       }
     }
     if (!activate && previous.paypalSubscriptionId !== subscription.id) return false;
-    t.update(user, subscriptionPatch(previous, subscription, updates, eventId));
+    const patch = activate ? { ...updates, planType: planFor(subscription, process.env, previous.paypalSubscriptionId) } : updates;
+    t.update(user, subscriptionPatch(previous, subscription, patch, eventId));
     return true;
   });
 }

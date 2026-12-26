@@ -5,7 +5,9 @@ import { PayPalScriptProvider, PayPalButtons, usePayPalScriptReducer, DISPATCH_A
 import { httpsCallable } from 'firebase/functions';
 import { toast } from 'react-hot-toast';
 import { SUPPORT_EMAIL } from '../data/legalPolicies';
-import { functions } from '../firebase';
+import { functions, db } from '../firebase';
+import { doc, getDocFromServer } from 'firebase/firestore';
+import { billingChoice, startBilling } from '../lib/paypalFlow';
 
 const getEnv = (...names) => {
     for (const name of names) {
@@ -20,20 +22,18 @@ const isPlaceholder = (value) => (
 );
 
 function PaywallModalContent({ onClose }) {
-    const { currentUser } = useAuth();
+    const { currentUser, userData, userDataLoading } = useAuth();
     const [{ isPending, isRejected }, dispatch] = usePayPalScriptReducer();
     const [loading, setLoading] = useState(false);
     const [errorMsg, setErrorMsg] = useState("");
-    const [billingCycle, setBillingCycle] = useState("monthly");
+    const [billingCycle, setBillingCycle] = useState(() => userData?.paypalStatus === 'ACTIVE' && userData.planType === 'monthly' ? 'annual' : 'monthly');
+    const mode = billingChoice(userData, billingCycle);
+    const canProceed = ['new','revise'].includes(mode);
 
     const planIdMonthly = getEnv('VITE_PAYPAL_PLAN_ID_MONTHLY', 'VITE_PAYPAL_PLAN_MONTHLY');
     const planIdAnnual = getEnv('VITE_PAYPAL_PLAN_ID_ANNUAL', 'VITE_PAYPAL_PLAN_ANNUAL');
     const currentPlanId = billingCycle === "annual" ? planIdAnnual : planIdMonthly;
     const hasValidPlans = !isPlaceholder(planIdMonthly) && !isPlaceholder(planIdAnnual);
-
-    const fallbackLinkMonthly = import.meta.env.VITE_PAYPAL_FALLBACK_MONTHLY || "";
-    const fallbackLinkAnnual = import.meta.env.VITE_PAYPAL_FALLBACK_ANNUAL || "";
-    const currentFallbackLink = billingCycle === "annual" ? fallbackLinkAnnual : fallbackLinkMonthly;
 
     // ─── Animation States ───
     const [isVisible, setIsVisible] = useState(false);
@@ -47,7 +47,7 @@ function PaywallModalContent({ onClose }) {
     };
 
     // ─── Auth + SDK readiness guard ───
-    const isReady = !!currentUser && hasValidPlans && !isPending && !isRejected;
+    const isReady = !!currentUser && canProceed && !userDataLoading && hasValidPlans && !isPending && !isRejected;
 
     const handleApprove = async (data, _actions) => {
         if (!currentUser) {
@@ -62,9 +62,10 @@ function PaywallModalContent({ onClose }) {
             }
 
             const syncSubscription = httpsCallable(functions, 'syncPayPalSubscription');
-            await syncSubscription({ subscriptionId: data.subscriptionID });
+            if (mode === 'revise' && data.subscriptionID !== userData.paypalSubscriptionId) throw new Error('subscription_changed');
+            await syncSubscription({ subscriptionId: data.subscriptionID, expectedPlan: billingCycle });
 
-            toast.success('Suscripción PRO activada. PayPal confirmó tu acceso.', { duration: 6000 });
+            toast.success(mode === 'revise' ? 'PayPal confirmó el cambio de ciclo.' : 'Suscripción PRO activada. PayPal confirmó tu acceso.', { duration: 6000 });
             handleClose();
         } catch {
             setErrorMsg("PayPal aprobó el flujo, pero no pudimos validar tu suscripción automáticamente. Espera unos minutos o contacta a soporte.");
@@ -75,7 +76,9 @@ function PaywallModalContent({ onClose }) {
 
     const handleError = (err) => {
         const msg = err?.message || String(err);
-        if (msg.includes('INSTRUMENT_DECLINED') || msg.includes('funding')) {
+        if (mode === 'revise' || msg.includes('subscription_changed')) {
+            setErrorMsg('No se confirmó el cambio. Comprueba el plan en Perfil y en PayPal antes de reintentar.');
+        } else if (msg.includes('INSTRUMENT_DECLINED') || msg.includes('funding')) {
             setErrorMsg("Tu método de pago fue rechazado. Verifica tus fondos o intenta con otro método.");
         } else if (msg.includes('popup') || msg.includes('window')) {
             setErrorMsg("La ventana de PayPal se cerró antes de completar el pago. Intenta de nuevo.");
@@ -211,7 +214,10 @@ function PaywallModalContent({ onClose }) {
 
                     <div className="w-full relative z-0">
                         {/* Auth/SDK not ready — show loading */}
-                        {!isReady && !isRejected && (
+                        {mode === 'revise' && <p className="mb-3 text-sm text-slate-600 dark:text-slate-200">Vas a cambiar el ciclo de tu suscripción actual. Comprueba el importe y la fecha en PayPal antes de aceptar.</p>}
+                        {mode === 'current' && <p className="mb-3 text-sm">Este es tu plan actual. Selecciona el otro ciclo para cambiarlo.</p>}
+                        {mode === 'manage' && <p className="mb-3 text-sm">Ya tienes una suscripción vinculada. Comprueba su estado o reactívala desde Perfil antes de continuar.</p>}
+                        {!isReady && !isRejected && (canProceed || mode === 'wait') && (
                             <div className="flex flex-col items-center gap-2 py-6">
                                 <span className="material-symbols-rounded text-3xl text-gray-400 animate-spin">progress_activity</span>
                                 <p className="text-gray-500 text-sm">Preparando métodos de pago…</p>
@@ -223,35 +229,12 @@ function PaywallModalContent({ onClose }) {
                                 <p className="text-red-500 text-sm text-center font-medium">
                                     No pudimos conectar con el sistema base de PayPal en este momento.
                                 </p>
-                                {currentFallbackLink ? (
-                                    <div className="flex flex-col items-center gap-2 w-full mt-2">
-                                        <p className="text-gray-700 dark:text-gray-300 text-xs text-center mb-1">
-                                            ¡No te preocupes! Puedes suscribirte de forma segura usando nuestro enlace de pago directo:
-                                        </p>
-                                        <a
-                                            href={currentFallbackLink}
-                                            target="_blank"
-                                            rel="noopener noreferrer"
-                                            className="w-full bg-[#0070ba] hover:bg-[#003087] text-white px-4 py-3 rounded-full text-sm font-bold transition-colors shadow-md flex items-center justify-center gap-2"
-                                            onClick={() => handleClose()}
-                                        >
-                                            Pagar con PayPal <span className="material-symbols-rounded text-[18px]">open_in_new</span>
-                                        </a>
-                                        <button
-                                            onClick={resetPaymentState}
-                                            className="text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 text-xs mt-3 underline"
-                                        >
-                                            Reintentar cargar el módulo integrado
-                                        </button>
-                                    </div>
-                                ) : (
-                                    <button
-                                        onClick={resetPaymentState}
-                                        className="bg-red-500 hover:bg-red-600 text-white px-4 py-2 rounded-full text-sm font-semibold transition-colors flex items-center justify-center gap-1.5 shadow-sm mt-2"
-                                    >
-                                        <span className="material-symbols-rounded text-[18px]">refresh</span> Reintentar
-                                    </button>
-                                )}
+                                <p className="text-center text-xs text-gray-700 dark:text-gray-200">
+                                    Reintenta desde esta cuenta para que PayPal pueda vincular tu suscripción. Si ya aprobaste un pago, comprueba su estado antes de repetirlo.
+                                </p>
+                                <button type="button" onClick={resetPaymentState} className="rounded-full bg-red-600 px-4 py-2 text-sm font-semibold text-white">
+                                    Reintentar
+                                </button>
                             </div>
                         )}
 
@@ -266,10 +249,10 @@ function PaywallModalContent({ onClose }) {
                                             setErrorMsg("Este plan PRO todavía no está disponible. Contacta a soporte para ayudarte con la suscripción.");
                                             return Promise.reject(new Error('Missing PayPal plan ID'));
                                         }
-                                        return actions.subscription.create({
+                                        return startBilling(actions, {
                                             plan_id: currentPlanId,
                                             custom_id: `${currentUser.uid}|${billingCycle}`,
-                                        });
+                                        }, billingCycle, userData, async () => (await getDocFromServer(doc(db, 'users', currentUser.uid))).data());
                                     }}
                                     onApprove={handleApprove}
                                     onError={handleError}
