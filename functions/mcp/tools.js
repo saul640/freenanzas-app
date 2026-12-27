@@ -41,8 +41,8 @@ export function createFinanceServer({ identity, repository, ledger, origin, audi
   register('list_categories', 'Lista categorías personalizadas del usuario por páginas; incluye las categorías habituales.', page, 'finance:read', args => repository.list(identity.uid, 'categories', args));
   register('list_budgets', 'Consulta presupuestos propios por páginas.', page, 'finance:read', args => repository.list(identity.uid, 'budgets', args));
   register('list_loans', 'Consulta préstamos propios por páginas. No realiza pagos.', page, 'finance:read', args => repository.list(identity.uid, 'loans', args));
-  register('list_credit_cards', 'Consulta nombres, límites y balances de tarjetas propias. No devuelve números de tarjeta.', page, 'finance:read', args => repository.list(identity.uid, 'creditCards', args));
-  register('list_recurring_expenses', 'Consulta gastos recurrentes propios por páginas.', page, 'finance:read', args => repository.list(identity.uid, 'recurring', args));
+  register('list_credit_cards', 'Consulta nombres, límites, balances, mínimos registrados y fecha del estado de cuenta de tarjetas propias. No devuelve números de tarjeta.', page, 'finance:read', args => repository.list(identity.uid, 'creditCards', args));
+  register('list_recurring_expenses', 'Consulta configuración de gastos recurrentes propios por páginas; los importes de tarjetas antiguas no son vencimientos vigentes. Para mínimos del periodo usa list_commitments.', page, 'finance:read', args => repository.list(identity.uid, 'recurring', args));
   if (ledger) {
     // Never silently reinterpret a cached v1 call or expand an existing OAuth grant.
     const schema=OperationInput.safeExtend({duplicateResolution:z.object({distinct:z.literal(true),candidateIds:z.array(z.string().regex(/^[A-Za-z0-9_-]{1,128}$/)).min(1).max(100),reason:z.string().min(10).max(160)}).strict().optional()});

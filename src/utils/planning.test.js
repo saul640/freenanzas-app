@@ -69,3 +69,10 @@ it('compara por cuenta sin sumar dos veces el pago ni modificar el histórico',(
     expect(check.issues).toHaveLength(2);
     expect(tx).toEqual(original);
 });
+
+ it('no retrotrae una cuota bancaria fechada al mes anterior ni modifica efectivo',()=>{
+  const p=planForCurrency({cards:[{...card,minPaymentDOP:0,minPaymentUSD:15,statementDueDate:'2026-02-14'}],currency:'USD',today:'2026-01-27'});
+  expect(p.past).toEqual([]);
+  expect(p.upcoming[0]).toMatchObject({date:'2026-02-14',value:-1500});
+  expect(p.cash).toBe(0);
+ });

@@ -42,7 +42,9 @@ export function debtRows(cards, loans, currency, month) {
     const payment = nonnegative(usd ? card.minPaymentUSD ?? card.pagoMinimoUSD : card.minPaymentDOP ?? card.pagoMinimo ?? card.minPayment);
     const day = card.fechaLimitePago || card.paymentDueDay;
     if (balance) rows.push({ id:'c-'+card.id, kind:'card', name:card.name, balance, payment,
-      rate:usd ? card.interestRateUSD : card.interestRate, day, paid:card['payments'+currency]?.[month] || 0 });
+      rate:usd ? card.interestRateUSD : card.interestRate, day, paid:card['payments'+currency]?.[month] || 0,
+      statementDate:validDate(card.statementDueDate)?card.statementDueDate:null,
+      statementPaid:validDate(card.statementDueDate)?card['payments'+currency]?.[card.statementDueDate.slice(0,7)]||0:0 });
     const extra = !usd && nonnegative(card.credimasTotalAdeudado);
     if (extra) rows.push({id:'e-'+card.id,kind:'extra',name:'Credimás · '+card.name,balance:extra,
       payment:nonnegative(card.credimasCuotaMensual),rate:card.credimasInterestRate,day,paid:0});
@@ -135,10 +137,12 @@ export function planForCurrency({transactions=[],cards=[],loans=[],recurring=[],
     }
     for(const d of debts) {
       if (!d.day || !d.payment) continue;
-      const date=dueOn(key,d.day);
+      const statementMonth=d.statementDate?.slice(0,7);
+      if(statementMonth && key<statementMonth)continue;
+      const date=statementMonth===key?d.statementDate:dueOn(key,d.day);
       const balance=remaining.get(d.id);
       if (!balance) continue;
-      const paid=key===month ? d.paid : 0;
+      const paid=statementMonth===key?d.statementPaid:key===month?d.paid:0;
       const scheduled=Math.max(0,d.payment-paid);
       if (!scheduled) continue;
       const fee=charge(balance,d.rate);

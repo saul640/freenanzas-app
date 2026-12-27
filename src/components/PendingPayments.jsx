@@ -3,7 +3,7 @@ import { collection, onSnapshot, query, where } from 'firebase/firestore';
 import { useNavigate } from 'react-router-dom';
 import { db } from '../firebase';
 import { useAuth } from '../hooks/useAuth';
-import { dayKey, occurrences, cardCommitments, cents } from '../../functions/calendar';
+import { dayKey, occurrences, cardCommitments, cents, validDate } from '../../functions/calendar';
 import { saveMovement, movementError } from '../lib/finance';
 import { formatMinorMoney } from '../utils/accounting';
 
@@ -38,9 +38,10 @@ export default function PendingPayments({ cards = [] }) {
             const days = Math.round((Date.parse(row.date) - Date.parse(today)) / 86400000);
             items.push({ ...row, isOverdue: days < 0, isNearDue: days <= 3 });
         }
-        for (const currency of ['DOP','USD']) for (const row of cardCommitments(recurring,cards,month,currency)) {
-            if (!row.active || (row.currency || 'DOP') !== currency) continue;
-            for (const due of occurrences(row,month)) {
+        const statementMonths = new Set([month, ...cards.filter(card=>validDate(card.statementDueDate)).map(card=>card.statementDueDate.slice(0,7))]);
+        for (const key of statementMonths) for (const currency of ['DOP','USD']) for (const row of cardCommitments(recurring,cards,key,currency,today)) {
+            if (!row.active || (row.currency || 'DOP') !== currency || (key!==month && row.type!=='credit_card')) continue;
+            for (const due of occurrences(row,key)) {
                 if (due.paid || !due.pendingAmount) continue;
                 add({id: currency + '-' + row.id + '-' + due.date, sourceId: row.id, date: due.date, name: row.name,
                     type: row.type === 'credit_card' ? 'card' : 'recurring', amount: due.pendingAmount, currency});

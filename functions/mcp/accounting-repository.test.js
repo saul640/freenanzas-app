@@ -390,3 +390,29 @@ test('Card-to-cash correction removes the obsolete posting and its card referenc
   assert.equal(updated.cardId,undefined);
   assert.deepEqual(updated.balanceEffects,[]);
 });
+
+test('los compromisos de tarjeta usan el mínimo y la fecha del estado, sin modificar registros', async () => {
+  const f = fixture();
+  const path='users/alice/creditCards/card_dual';
+  f.seed(path,{userId:uid,name:'Tarjeta prueba',balanceDOP:500,balanceUSD:100,minPaymentDOP:0,minPaymentUSD:15,statementDueDate:'2026-11-14',paymentDueDay:14});
+  const legacy={name:'TC prueba',type:'credit_card',cardId:'card_dual',amount:500,active:true,startDate:'2026-10-14',currency:'DOP'};
+  f.seed('users/alice/recurring/a',legacy);
+  f.seed('users/alice/recurring/b',legacy);
+  const before=structuredClone([...f.records]);
+  const october=await f.repo.commitments(uid,{period:'2026-10'});
+  assert.deepEqual(october.items.map(x=>[x.amount,x.schedule]),[[0,[]],[0,[]]]);
+  assert.equal(october.cardReminders,undefined);
+  const november=await f.repo.commitments(uid,{period:'2026-11'});
+  assert.deepEqual(november.items.map(x=>[x.amount,x.schedule]),[[0,[]],[0,[]]]);
+  assert.equal(november.cardReminders.length,1);
+  assert.equal(november.cardReminders[0].currency,'USD');
+  assert.deepEqual(november.cardReminders[0].schedule,[{dueDate:'2026-11-14',amount:15,appPaymentRecorded:false,appPaidAmount:0}]);
+  assert.equal(november.cardReminders[0].linkable,false);
+  assert.deepEqual([...f.records],before);
+  f.seed(path,{userId:uid,name:'Tarjeta prueba',balanceDOP:500,minPaymentDOP:20,statementDueDate:'2026-11-14'});
+  const first=await f.repo.commitments(uid,{period:'2026-11',limit:1});
+  assert.equal(first.items[0].amount,20);
+  const next=await f.repo.commitments(uid,{period:'2026-11',limit:1,cursor:first.nextCursor});
+  assert.equal(next.items[0].amount,0);
+  assert.deepEqual(next.items[0].schedule,[]);
+});

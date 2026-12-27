@@ -135,8 +135,8 @@ function BudgetMonth({currency, setCurrency, today, monthKey}) {
     }, [currentUser]);
 
     const recurringOverview = useMemo(
-        () => getRecurringBudgetOverview(cardCommitments(recurring, creditCards, monthKey, currency), monthKey, currency),
-        [recurring, creditCards, monthKey, currency],
+        () => getRecurringBudgetOverview(cardCommitments(recurring, creditCards, monthKey, currency, today), monthKey, currency),
+        [recurring, creditCards, monthKey, currency, today],
     );
 
 

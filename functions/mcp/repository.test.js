@@ -33,3 +33,9 @@ test('recurring projection excludes soft deleted items, preserves payment data a
   const data=await f.repository.list('alice','recurring',{limit:25});
   assert.deepEqual(data.items.map(x=>x.id),['active','long']);assert.deepEqual(data.items[0].paidMonths,['2026-09']);assert.equal(data.items[0].pagos_abonados,50);assert.deepEqual(data.items[1].truncatedFields,['paidMonths']);
 });
+
+test('los datos propios de tarjeta conservan mínimo cero y fecha bancaria sin números ni secretos',async()=>{
+  const f=fixture();f.setDocs([['card',{name:'Tarjeta de prueba',balanceDOP:500,minPaymentDOP:0,minPaymentUSD:15,statementDueDate:'2027-01-14',cardNumber:'omit',privateSecret:'omit'}]]);
+  const {items}=await f.repository.list('alice','creditCards',{limit:25});
+  assert.deepEqual(items,[{id:'card',name:'Tarjeta de prueba',balanceDOP:500,minPaymentDOP:0,minPaymentUSD:15,statementDueDate:'2027-01-14'}]);
+});

@@ -63,7 +63,7 @@ export function occurrences(item, month) {
   });
 }
 
-export function cardCommitments(recurring, cards, month, currency = 'DOP') {
+export function cardCommitments(recurring, cards, month, currency = 'DOP', asOf = dayKey()) {
   // Card reminders are views. Opening a screen must never create a new debt.
   const rows = recurring.filter(r => r.type !== 'credit_card');
   for (const card of cards) {
@@ -71,11 +71,18 @@ export function cardCommitments(recurring, cards, month, currency = 'DOP') {
     const prior = recurring.find(r => r.type === 'credit_card' && r.cardId === card.id && (r.currency || 'DOP') === currency);
     if (prior?.isDeleted || prior?.active === false) continue;
     const balance = cents(usd ? card.balanceUSD ?? card.balanceDolaresALaFecha ?? 0 : card.balanceDOP ?? card.balanceALaFecha ?? card.balance ?? 0);
+    // A balance is debt outstanding, not the minimum due. Neither zero nor
+    // missing bank minimums may be replaced with the balance or a stale reminder.
+    const minimum = cents(usd ? card.minPaymentUSD ?? card.pagoMinimoUSD ?? 0
+      : card.minPaymentDOP ?? card.pagoMinimo ?? card.minPayment ?? 0);
+    const exactDate = validDate(card.statementDueDate) ? card.statementDueDate : null;
+    // A statement belongs to one cycle. Legacy day-only data remains visible
+    // in the current month, but cannot be projected into historical/future months.
+    if (exactDate ? exactDate.slice(0,7) !== month : month !== asOf.slice(0,7)) continue;
     const paid = card['payments'+currency]?.[month] || 0;
-    const minimum = cents(usd ? card.minPaymentUSD ?? card.pagoMinimoUSD ?? 0 : card.minPaymentDOP ?? card.pagoMinimo ?? prior?.amount ?? 0);
-    const dueMinor = Math.min(balance + paid, minimum || balance + paid);
+    const dueMinor = Math.min(balance + paid, minimum);
     if (dueMinor <= 0) continue;
-    const startDate = dueOn(month, card.fechaLimitePago || card.paymentDueDay || 15);
+    const startDate = exactDate || dueOn(month, card.fechaLimitePago || card.paymentDueDay || 15);
     rows.push({
       id: prior?.id || 'card-' + card.id, name: 'TC ' + card.name, type: 'credit_card', cardId: card.id,
       currency, active: true, category: 'Tarjetas', frequency: 'monthly', startDate, amount: dueMinor / 100,

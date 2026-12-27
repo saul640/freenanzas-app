@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import test from 'node:test';
 import { chromium } from 'playwright';
 import { createServer } from 'vite';
-import { dayKey } from '../functions/calendar.js';
+import { dayKey, shiftMonth } from '../functions/calendar.js';
 import { createMcpApp } from '../functions/mcp/app.js';
 import { financeRepository } from '../functions/mcp/repository.js';
 import { accountingRepository } from '../functions/mcp/accounting-repository.js';
@@ -314,6 +314,48 @@ async function checkPayments(page,user,db) {
   assert.equal(view.balances.find(b=>b.currency==='DOP').availableMinor,'150000');
 }
 
+async function checkCardReminders(page,user,db) {
+  const owner=db.doc('users/'+user.uid);
+  const card=owner.collection('creditCards').doc('reminder-card');
+  const due=shiftMonth(dayKey().slice(0,7),1)+'-14';
+  await card.set({name:'Tarjeta de prueba',limitDOP:5000,balanceDOP:500,minPaymentDOP:0,
+    limitUSD:500,balanceUSD:100,minPaymentUSD:15,fechaLimitePago:14,cutoffDay:23});
+  await owner.collection('recurring').doc('old-card-reminder').set({name:'TC Tarjeta de prueba',type:'credit_card',cardId:card.id,
+    amount:500,active:true,category:'Tarjetas',frequency:'monthly',startDate:dayKey().slice(0,7)+'-14'});
+  await owner.collection('recurring').doc('unrelated-bill').set({name:'Servicio de control',amount:20,active:true,category:'Servicios',frequency:'monthly',startDate:dayKey()});
+  await page.goto(origin+'/onboarding');
+  await page.locator('input[type=email]').fill(user.email);
+  await page.locator('input[type=password]').fill(user.password);
+  await page.locator('button[type=submit]').click();
+  await page.getByLabel('Moneda del resumen').waitFor();
+  await page.goto(origin+'/cards');
+  await page.getByLabel('Editar tarjeta Tarjeta de prueba').click();
+  await page.getByLabel('Fecha límite del estado de cuenta',{exact:false}).fill(due);
+  const saveCard=page.getByRole('button',{name:'Actualizar Tarjeta',exact:true});
+  await saveCard.click();
+  await page.getByRole('heading',{name:'Editar Tarjeta',exact:true}).waitFor({state:'hidden'});
+  await page.getByLabel('Editar tarjeta Tarjeta de prueba').waitFor();
+  const saved=(await card.get()).data();
+  assert.equal(saved.statementDueDate,due);
+  assert.equal(saved.balanceDOP,500);assert.equal(saved.balanceUSD,100);
+  assert.equal(saved.minPaymentDOP,0);assert.equal(saved.minPaymentUSD,15);
+  await page.goto(origin+'/recurring');
+  await page.getByRole('heading',{name:'Servicio de control'}).waitFor();
+  assert.equal(await page.getByRole('heading',{name:'TC Tarjeta de prueba'}).count(),0);
+  await page.getByLabel('Calendario por moneda').selectOption('USD');
+  assert.equal(await page.getByRole('heading',{name:'TC Tarjeta de prueba'}).count(),0);
+  await page.getByRole('button',{name:'Mes siguiente'}).click();
+  await page.getByRole('heading',{name:'TC Tarjeta de prueba'}).waitFor();
+  await page.getByText('USD 15.00',{exact:true}).first().waitFor();
+  await page.goto(origin+'/budget');
+  const section=page.getByRole('region',{name:'Pagos recurrentes del mes'});
+  await section.getByText('Servicio de control',{exact:true}).waitFor();
+  assert.equal(await section.getByText('TC Tarjeta de prueba',{exact:true}).count(),0);
+  const legacy=(await owner.collection('recurring').doc('old-card-reminder').get()).data();
+  assert.equal(legacy.amount,500);
+  assert.equal((await owner.collection('creditCards').doc(card.id).get()).data().balanceDOP,500);
+}
+
 async function checkExpired(page, user) {
   await page.goto(origin+'/onboarding');
   await page.locator('input[type=email]').fill(user.email);
@@ -347,6 +389,7 @@ test('Flujos de Freenanzas en navegador con datos sintéticos', {timeout:120000}
     const flows = [
       ['OAuth, rotación, aprobación, saldo, filtro de compra y revocación MCP',true,checkConnection],
       ['Préstamo, tarjeta, vencimiento, anulación y cancelación de un borrado',true,checkPayments],
+      ['Mínimo cero, fecha bancaria, monedas separadas y presupuesto sin deuda ficticia',true,checkCardReminders],
       ['Cuenta vencida, fallo de PayPal, reintento, perfil y cierre de sesión',false,checkExpired],
     ];
     for (const [label,active,check] of flows) {
