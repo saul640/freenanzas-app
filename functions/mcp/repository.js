@@ -8,7 +8,7 @@ const fields = {
   categories: ['name', 'type', 'icon', 'color'],
   budgets: ['currency', 'monthKey', 'categoryId', 'limit', 'globalLimit', 'categoryLimits'],
   loans: ['nombrePrestamo', 'montoTotalAcordado', 'balancePendiente', 'tasaInteres', 'cuotaMensual', 'diaDePago', 'pagadoEsteMes','paidPeriod','currency'],
-  creditCards: ['name', 'limitDOP', 'limitUSD', 'limitePesos', 'limiteDolares', 'balanceDOP', 'balanceUSD', 'balanceALaFecha', 'balance', 'limit'],
+  creditCards: ['name', 'limitDOP', 'limitUSD', 'limitePesos', 'limiteDolares', 'balanceDOP', 'balanceUSD', 'balanceALaFecha', 'balance', 'limit', 'minPaymentDOP', 'minPaymentUSD', 'pagoMinimo', 'pagoMinimoUSD', 'minPayment', 'statementDueDate', 'paymentDueDay', 'fechaLimitePago'],
   recurring: ['name', 'nombre', 'amount', 'monto', 'category', 'diaDePago', 'frequency', 'active', 'paid', 'pagadoEsteMes', 'paidMonths', 'startDate', 'pagos_abonados', 'isDeleted', 'type', 'cardId','currency','advancePeriod'],
 };
 const safeValue = (value,key) => {

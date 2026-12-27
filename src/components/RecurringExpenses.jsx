@@ -87,8 +87,7 @@ export default function RecurringExpenses() {
 
     const selectedMonth = monthKey(viewYear, viewMonth);
     const enrichedItems = useMemo(() => {
-        const items = selectedMonth === todayKey.slice(0,7) ? cardCommitments(recurring, creditCards, selectedMonth, currency)
-            : recurring.filter(item => item.type !== 'credit_card');
+        const items = cardCommitments(recurring, creditCards, selectedMonth, currency, todayKey);
         return items.filter(item => !item.isDeleted && (item.currency || 'DOP') === currency).map(item => {
             const dues = occurrences(item, selectedMonth);
             const open = dues.filter(due => !due.paid);

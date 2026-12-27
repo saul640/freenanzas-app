@@ -1,5 +1,5 @@
 import { syncOverview } from '../ledgerOverview.js';
-import { loanPaid, occurrences } from '../calendar.js';
+import { loanPaid, occurrences, cardCommitments, dayKey } from '../calendar.js';
 import { verifyPrivateCopy } from './private-evidence.js';
 import { FieldPath, FieldValue } from 'firebase-admin/firestore';
 import { normalizeOperation, statementEffects, fingerprint, canonical, DomainError, transitionAllowed, SafeText, EvidenceInput, redactSensitiveText } from './accounting-domain.js';
@@ -292,16 +292,47 @@ export function accountingRepository(db, { now = Date.now, enabled = false } = {
       assert(['recurring','loans'].includes(kind),'INVALID_COMMITMENT','Tipo de compromiso inválido');
       if(period)assert(/^\d{4}-(?:0[1-9]|1[0-2])$/.test(period),'INVALID_PERIOD','Periodo inválido');
       let q=userCol(uid,kind).orderBy(FieldPath.documentId());if(cursor)q=q.startAfter(cursor);const s=await q.limit(limit+1).get();const items=[];
-      for(const doc of s.docs.slice(0,limit).filter(d=>!d.data().isDeleted&&(!d.data().userId||d.data().userId===uid))){
+      const asOf=dayKey(new Date(now())), month=period||asOf.slice(0,7);
+      const ownerMatches=doc=>!doc.data().userId||doc.data().userId===uid;
+      const owned=doc=>!doc.data().isDeleted&&ownerMatches(doc);
+      // Keep legacy recurring documents and payment fingerprints intact. Card
+      // schedules are read-only views of the current card snapshot, not debts.
+      const cardRows=new Map();
+      if(kind==='recurring'){
+        const [legacy, cards]=await Promise.all([
+          userCol(uid,'recurring').where('type','==','credit_card').orderBy(FieldPath.documentId()).get(),
+          userCol(uid,'creditCards').get(),
+        ]);
+        const schedules=legacy.docs.filter(ownerMatches).map(doc=>({...doc.data(),id:doc.id}));
+        const ownedCards=cards.docs.filter(owned).map(doc=>({...doc.data(),id:doc.id}));
+        for(const currency of ['DOP','USD']) for(const row of cardCommitments(schedules,ownedCards,month,currency,asOf)){
+          cardRows.set(row.currency+'-'+row.id,row);
+        }
+      }
+      const scheduleFor=row=>occurrences(row,month).map(x=>({dueDate:x.date,amount:x.amount,appPaymentRecorded:x.paid,appPaidAmount:x.paidAmount}));
+      for(const doc of s.docs.slice(0,limit).filter(owned)){
         const d=doc.data();const fields=kind==='loans'?['nombrePrestamo','cuotaMensual','currency','diaDePago']:['name','amount','currency','startDate','diaDePago','active'];
         const item={id:doc.id,kind,commitmentFingerprint:fingerprint(d),...Object.fromEntries(fields.filter(k=>d[k]!==undefined).map(k=>[k,typeof d[k]==='string'?redactSensitiveText(d[k]):d[k]])),paymentState:'unverified',explanation:'Una fecha o programación no demuestra pago ni deuda vigente'};
         if(period && kind==='loans')item.appPaymentRecorded=loanPaid(d,period);
-        if(period && kind==='recurring')item.schedule=occurrences(d,period).map(x=>({dueDate:x.date,amount:x.amount,appPaymentRecorded:x.paid,appPaidAmount:x.paidAmount}));
+        if(kind==='recurring' && d.type==='credit_card'){
+          const row=cardRows.get((d.currency||'DOP')+'-'+doc.id);
+          item.amount=row?.amount??0;
+          item.schedule=row?scheduleFor(row):[];
+          item.currency=d.currency||'DOP';
+          item.cardId=d.cardId;
+          item.explanation=row?'Mínimo del estado de cuenta registrado; no prueba deuda ni pago.':'Sin mínimo exigible registrado para este periodo o recordatorio duplicado; no acredita pago.';
+          if(row)item.startDate=row.startDate;else delete item.startDate;
+        }else if(period && kind==='recurring')item.schedule=scheduleFor(d);
         if(period){const ls=await userCol(uid,'commitmentPayments').doc(fingerprint([kind,doc.id,period])).get();if(ls.exists){try{const op=await get(uid,ls.data().transactionId);item.linkedTransactionId=op.id;const link=ls.data();const current=fingerprint({operationType:op.operationType,amountMinor:op.amountMinor,currency:op.currency,monthKey:op.monthKey,cardId:op.cardId,allocations:op.allocations||null});
           item.paymentState=op.status==='reversed'?'reversed_payment':op.status==='settled'&&['expense','card_payment'].includes(op.operationType)&&link.commitmentFingerprint===fingerprint(d)&&link.paymentFingerprint===current?'evidenced_payment':'needs_reconciliation';}catch{item.paymentState='unverified';}}}
         items.push(item);
       }
-      return {items,nextCursor:s.size>limit?s.docs[limit-1].id:null};
+      // Card reminders without a stored recurring record (including USD) are
+      // not linkable commitments. Return once on the first page, separately.
+      const cardReminders=kind==='recurring'&&!cursor?[...cardRows.values()].filter(row=>row.id==='card-'+row.cardId).map(row=>({
+        cardId:row.cardId,name:redactSensitiveText(row.name),currency:row.currency,amount:row.amount,schedule:scheduleFor(row),paymentState:'unverified',linkable:false,
+      })):[];
+      return {items,nextCursor:s.size>limit?s.docs[limit-1].id:null,...(cardReminders.length?{cardReminders}:{})};
     },
 
   };

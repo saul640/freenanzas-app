@@ -5,7 +5,7 @@ import { collection, addDoc, deleteDoc, doc, onSnapshot, serverTimestamp, runTra
 import { db } from '../firebase';
 import { saveMovement, movementError } from '../lib/finance';
 import { parseDopToMinorUnits } from '../utils/money';
-import { cents, dueOn, period, shiftMonth } from '../../functions/calendar';
+import { cents, dueOn, period, shiftMonth, validDate } from '../../functions/calendar';
 import DebtSimulator from './DebtSimulator';
 import { debtRows } from '../utils/planning';
 import BottomNav from './BottomNav';
@@ -20,19 +20,20 @@ const GRADIENTS = [
 ];
 
 
-function upcoming(day) {
+function upcoming(day, exactDate) {
+    if (validDate(exactDate)) return new Date(exactDate + 'T12:00:00');
     const today = new Date();
     const month = period(today);
     const due = new Date(dueOn(month, day) + 'T12:00:00');
     return due.getDate() < today.getDate() ? new Date(dueOn(shiftMonth(month, 1), day) + 'T12:00:00') : due;
 }
-function daysUntil(day) {
+function daysUntil(day, exactDate) {
     const now = new Date();
     now.setHours(12, 0, 0, 0);
-    return Math.round((upcoming(day) - now) / 86400000);
+    return Math.round((upcoming(day, exactDate) - now) / 86400000);
 }
-function formatDate(day) {
-    return upcoming(day).toLocaleDateString('es-DO', { day: 'numeric', month: 'short' });
+function formatDate(day, exactDate) {
+    return upcoming(day, exactDate).toLocaleDateString('es-DO', { day: 'numeric', month: 'short' });
 }
 
 const getCardLimitDOP = (card) => card.limitDOP ?? card.limitePesos ?? card.limit ?? 0;
@@ -45,7 +46,7 @@ const getCardMinPaymentUSD = (card) => card.minPaymentUSD ?? card.pagoMinimoUSD 
 const EMPTY_FORM = {
     name: '', limitePesos: '', limiteDolares: '', balanceALaFecha: '', balanceAlCorte: '',
     balanceDolaresALaFecha: '', balanceDolaresAlCorte: '',
-    pagoMinimo: '', pagoMinimoUSD: '', fechaLimitePago: '25', cutoffDay: '15', interestRate: '', interestRateUSD: '',
+    pagoMinimo: '', pagoMinimoUSD: '', fechaLimitePago: '25', statementDueDate: '', cutoffDay: '15', interestRate: '', interestRateUSD: '',
     credimasLimiteAprobado: '', credimasDisponible: '', credimasTotalAdeudado: '', credimasCuotaMensual: '',
     notificacionesPago: true,
 };
@@ -96,6 +97,7 @@ export default function CreditCards() {
             pagoMinimo: String(card.minPaymentDOP ?? card.pagoMinimo ?? card.minPayment ?? ''),
             pagoMinimoUSD: String(card.minPaymentUSD ?? card.pagoMinimoUSD ?? ''),
             fechaLimitePago: String(card.fechaLimitePago || card.paymentDueDay || '25'),
+            statementDueDate: validDate(card.statementDueDate) ? card.statementDueDate : '',
             cutoffDay: String(card.cutoffDay || '15'), interestRate: String(card.interestRate ?? ''),
             interestRateUSD: String(card.interestRateUSD ?? ''),
             credimasLimiteAprobado: String(card.credimasLimiteAprobado || ''),
@@ -111,6 +113,10 @@ export default function CreditCards() {
         if (!form.name.trim() || !currentUser || !appId) return;
         if (![form.fechaLimitePago,form.cutoffDay].every(day=>Number.isInteger(Number(day)) && Number(day)>=1 && Number(day)<=31)) {
             setNotice('Elige días de corte y pago del 1 al 31.');
+            return;
+        }
+        if (form.statementDueDate && !validDate(form.statementDueDate)) {
+            setNotice('Indica la fecha límite que aparece en el estado de cuenta.');
             return;
         }
         setSaving(true);
@@ -137,6 +143,7 @@ export default function CreditCards() {
             pagoMinimo: minPaymentDOP,
             pagoMinimoUSD: minPaymentUSD,
             fechaLimitePago: parseInt(form.fechaLimitePago) || 25,
+            statementDueDate: form.statementDueDate || null,
             cutoffDay: parseInt(form.cutoffDay) || 15,
             interestRate: form.interestRate === '' ? null : Number(form.interestRate),
             interestRateUSD: form.interestRateUSD === '' ? null : Number(form.interestRateUSD),
@@ -318,9 +325,9 @@ export default function CreditCards() {
                                 const usageUSD = limDolares > 0 ? Math.round((balUSD / limDolares) * 100) : 0;
                                 const minPaymentDOP = getCardMinPaymentDOP(card);
                                 const minPaymentUSD = getCardMinPaymentUSD(card);
-                                const daysPay = daysUntil(card.fechaLimitePago || card.paymentDueDay || 25);
+                                const daysPay = daysUntil(card.fechaLimitePago || card.paymentDueDay || 25, card.statementDueDate);
                                 const daysCut = daysUntil(card.cutoffDay || 15);
-                                const isUrgent = daysPay <= 5 && balCorte > 0;
+                                const isUrgent = daysPay <= 5 && (minPaymentDOP > 0 || minPaymentUSD > 0);
                                 const hasCredimas = (card.credimasLimiteAprobado || 0) > 0;
                                 const isExpanded = expandedCard === card.id;
 
@@ -395,7 +402,7 @@ export default function CreditCards() {
                                                 <div className={`flex-1 rounded-xl px-3 py-2 text-center ${isUrgent ? 'bg-red-500/40 ring-1 ring-red-400/50' : 'bg-white/10'}`}>
                                                     <p className="text-white/80 text-[10px] font-bold uppercase">Pagar antes</p>
                                                     <p className="text-white text-sm font-extrabold">{daysPay}d</p>
-                                                    <p className="text-white/60 text-[10px]">{formatDate(card.fechaLimitePago || card.paymentDueDay || 25)}</p>
+                                                    <p className="text-white/60 text-[10px]">{formatDate(card.fechaLimitePago || card.paymentDueDay || 25, card.statementDueDate)}</p>
                                                 </div>
                                                 <div className="flex-1 rounded-xl px-3 py-2 text-center bg-white/10">
                                                     <p className="text-white/80 text-[10px] font-bold uppercase">Pago mín</p>
@@ -406,9 +413,9 @@ export default function CreditCards() {
 
                                             {/* Balance al Corte Warning */}
                                             {balCorte > 0 && (
-                                                <div className={`mt-3 rounded-xl px-3 py-2 ${isUrgent ? 'bg-red-500/30 border border-red-400/30' : 'bg-white/10'}`}>
-                                                    <p className={`text-xs font-bold leading-snug ${isUrgent ? 'text-red-200' : 'text-amber-300'}`}>
-                                                        {isUrgent ? '🚨' : '💡'} Totalero: Paga RD$ {formatMoney(balCorte)} (al corte) antes del {formatDate(card.fechaLimitePago || card.paymentDueDay || 25)}.
+                                                <div className={`mt-3 rounded-xl px-3 py-2 ${isUrgent && minPaymentDOP > 0 ? 'bg-red-500/30 border border-red-400/30' : 'bg-white/10'}`}>
+                                                    <p className={`text-xs font-bold leading-snug ${isUrgent && minPaymentDOP > 0 ? 'text-red-200' : 'text-amber-300'}`}>
+                                                        {isUrgent && minPaymentDOP > 0 ? '🚨' : '💡'} Totalero: Paga RD$ {formatMoney(balCorte)} (al corte) antes del {formatDate(card.fechaLimitePago || card.paymentDueDay || 25, card.statementDueDate)}.
                                                     </p>
                                                 </div>
                                             )}
@@ -563,9 +570,14 @@ export default function CreditCards() {
 
                                     {/* Payment Due */}
                                     <div>
-                                        <label className="text-[10px] text-gray-400 mb-0.5 block">Día Límite de Pago</label>
+                                        <label className="text-[10px] text-gray-400 mb-0.5 block">Día habitual de pago</label>
                                         <input type="number" value={form.fechaLimitePago} onChange={e => setForm({ ...form, fechaLimitePago: e.target.value })} placeholder="25" className="w-full bg-gray-50 rounded-xl px-3 py-2.5 text-sm font-medium outline-none" />
                                     </div>
+                                    <label className="block">
+                                        <span className="text-[10px] text-gray-400 mb-0.5 block">Fecha límite del estado de cuenta</span>
+                                        <input type="date" value={form.statementDueDate} onChange={e => setForm({ ...form, statementDueDate: e.target.value })} className="w-full bg-gray-50 rounded-xl px-3 py-2.5 text-sm font-medium outline-none" />
+                                        <span className="text-[10px] text-gray-500">Opcional. Evita atribuir el mínimo de este estado de cuenta a otro mes.</span>
+                                    </label>
 
                                     {/* Alerts Toggle */}
                                     <div className="bg-gray-50 rounded-xl px-4 py-3 flex items-center justify-between mt-2">
